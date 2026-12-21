@@ -21,17 +21,28 @@ import {
   clearSession,
   generatePlayerId,
 } from '../net/peerClient';
+import { LOBBY_URL } from '../net/lobbyHandoff';
 
-export default function PlayerView({ initialRoomCode, onBack }) {
+export default function PlayerView({
+  initialRoomCode,
+  initialPid = '',
+  initialName = '',
+  initialColor = '',
+  lang = 'en',
+  onLangChange,
+  onBack,
+}) {
   const existing = loadSession();
 
   const [roomCode, setRoomCode] = useState(
     (initialRoomCode || existing?.roomCode || '').toUpperCase()
   );
-  const [name, setName] = useState(existing?.name || '');
+  const [name, setName] = useState(initialName || existing?.name || '');
   const [color, setColor] = useState(
-    existing?.color || AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)]
+    initialColor || existing?.color || AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)]
   );
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [joined, setJoined] = useState(false);
   const [status, setStatus] = useState('idle'); // idle | connecting | connected | reconnecting | not_found
   const [view, setView] = useState(null);
@@ -40,9 +51,11 @@ export default function PlayerView({ initialRoomCode, onBack }) {
 
   const clientRef = useRef(null);
 
-  // Auto-reconnect if saved session matches the URL room (or no URL room was specified)
+  // Auto-reconnect if launched from lobby OR if saved session matches the URL room
   useEffect(() => {
-    if (
+    if (initialRoomCode && initialPid && initialName) {
+      connectToRoom(initialRoomCode, initialName, initialColor || color, initialPid);
+    } else if (
       existing &&
       existing.roomCode &&
       existing.name &&
@@ -93,6 +106,14 @@ export default function PlayerView({ initialRoomCode, onBack }) {
       color: playerColor,
       onStatusChange: (s) => setStatus(s),
       onState: (nextView) => setView(nextView),
+      onReturnLobby: (msg) => {
+        const base = msg?.lobbyUrl || LOBBY_URL;
+        window.location.href = `${base}/?room=${encodeURIComponent(cleanCode)}&pid=${encodeURIComponent(
+          playerId
+        )}&name=${encodeURIComponent(cleanName)}&color=${encodeURIComponent(
+          playerColor
+        )}&lang=${encodeURIComponent(langRef.current)}`;
+      },
       onKicked: () => {
         setJoined(false);
         setView(null);

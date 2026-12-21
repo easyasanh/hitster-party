@@ -43,7 +43,7 @@ export function generatePlayerId() {
 }
 
 export class ClientNetwork {
-  constructor({ roomCode, playerId, name, color, onStatusChange, onState, onKicked }) {
+  constructor({ roomCode, playerId, name, color, onStatusChange, onState, onKicked, onReturnLobby }) {
     this.roomCode = roomCode.toUpperCase().trim();
     this.playerId = playerId;
     this.name = name;
@@ -51,6 +51,7 @@ export class ClientNetwork {
     this.onStatusChange = onStatusChange;
     this.onState = onState;
     this.onKicked = onKicked;
+    this.onReturnLobby = onReturnLobby;
 
     this.destroyed = false;
     this.unsubs = [];
@@ -104,6 +105,9 @@ export class ClientNetwork {
         if (!msg || typeof msg !== 'object') return;
         if (msg.type === 'STATE') {
           this.onState?.(msg.state);
+        } else if (msg.type === 'RETURN_LOBBY') {
+          this.destroy();
+          this.onReturnLobby?.(msg);
         } else if (msg.type === 'KICKED') {
           clearSession();
           this.destroy();

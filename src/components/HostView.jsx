@@ -27,6 +27,7 @@ import {
 } from '../audio/spotifyAuth';
 import { sfx } from '../audio/sfx';
 import { HostNetwork, generateRoomCode } from '../net/peerHost';
+import { loadLobbyLaunchSettings, clearLobbyLaunch, LOBBY_URL } from '../net/lobbyHandoff';
 import {
   PHASES,
   AVATAR_COLORS,
@@ -43,9 +44,16 @@ import {
   buildClientView,
 } from '../game/engine';
 
-export default function HostView({ initialAudioSource = 'itunes', spotifyNotice = null, onBack }) {
+export default function HostView({
+  initialRoomCode = '',
+  initialAudioSource = 'itunes',
+  spotifyNotice = null,
+  lang = 'en',
+  onLangChange,
+  onBack,
+}) {
   const [state, setState] = useState(() => {
-    const base = createInitialGameState(generateRoomCode());
+    const base = createInitialGameState((initialRoomCode || generateRoomCode()).toUpperCase());
     return {
       ...base,
       config: { ...base.config, audioSource: initialAudioSource },
@@ -69,6 +77,38 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`
       : '';
+
+  // Load settings passed from hariz.co.uk Party Lobby if present
+  useEffect(() => {
+    if (!initialRoomCode) return;
+    loadLobbyLaunchSettings(initialRoomCode).then((settings) => {
+      if (!settings) return;
+      setState((prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          ...(settings.winTarget ? { winTarget: Number(settings.winTarget) } : {}),
+          ...(settings.audioSource ? { audioSource: settings.audioSource } : {}),
+        },
+      }));
+    });
+  }, [initialRoomCode]);
+
+  const handleReturnToPartyHub = async () => {
+    audioRef.current?.stop();
+    const current = stateRef.current;
+    await clearLobbyLaunch(current.roomCode);
+    for (const p of current.players) {
+      netRef.current?.sendToPlayer(p.id, {
+        type: 'RETURN_LOBBY',
+        lobbyUrl: LOBBY_URL,
+        roomCode: current.roomCode,
+      });
+    }
+    setTimeout(() => {
+      window.location.href = `${LOBBY_URL}/?host=1&room=${encodeURIComponent(current.roomCode)}&lang=${encodeURIComponent(lang)}`;
+    }, 300);
+  };
 
   // Broadcast tailored state to every connected player whenever game state changes
   useEffect(() => {
@@ -815,7 +855,18 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
 
           {state.phase === PHASES.LOBBY && (
             <button className="btn btn-sm" onClick={onBack}>
-              Exit
+              {lang === 'fr' ? 'Quitter' : 'Exit'}
+            </button>
+          )}
+          <button className="btn btn-sm" onClick={handleReturnToPartyHub}>
+            {lang === 'fr' ? 'Salon Party' : 'Party Hub'}
+          </button>
+          {onLangChange && (
+            <button
+              className="btn btn-sm"
+              onClick={() => onLangChange(lang === 'en' ? 'fr' : 'en')}
+            >
+              {lang === 'en' ? 'FR' : 'EN'}
             </button>
           )}
         </div>
