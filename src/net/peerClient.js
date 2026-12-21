@@ -1,5 +1,12 @@
-import Peer from 'peerjs';
-import { roomCodeToPeerId } from './peerHost';
+import {
+  ref,
+  get,
+  set,
+  push,
+  onValue,
+  onDisconnect,
+} from 'firebase/database';
+import { db, sanitizeForRtdb } from './firebaseConfig';
 
 const SESSION_KEY = 'hitster_party_session_v1';
 
@@ -38,7 +45,6 @@ export function generatePlayerId() {
 export class ClientNetwork {
   constructor({ roomCode, playerId, name, color, onStatusChange, onState, onKicked }) {
     this.roomCode = roomCode.toUpperCase().trim();
-    this.hostPeerId = roomCodeToPeerId(this.roomCode);
     this.playerId = playerId;
     this.name = name;
     this.color = color;
@@ -46,16 +52,12 @@ export class ClientNetwork {
     this.onState = onState;
     this.onKicked = onKicked;
 
-    this.peer = null;
-    this.conn = null;
     this.destroyed = false;
-    this.reconnectTimer = null;
+    this.unsubs = [];
 
     this._handleVisibility = () => {
       if (document.visibilityState === 'visible' && !this.destroyed) {
-        if (!this.conn || !this.conn.open) {
-          this.reconnect();
-        }
+        this._announcePresence();
       }
     };
 
@@ -65,88 +67,84 @@ export class ClientNetwork {
     this._connect();
   }
 
-  _connect() {
+  async _connect() {
     if (this.destroyed) return;
+    this._cleanupSubs();
     this.onStatusChange?.('connecting');
 
-    if (this.peer) {
-      try {
-        this.peer.destroy();
-      } catch {
-        // Ignore
-      }
-    }
-
-    this.peer = new Peer(undefined, { debug: 1 });
-
-    this.peer.on('open', () => {
+    try {
+      const metaRef = ref(db, `rooms/${this.roomCode}/meta`);
+      const snap = await get(metaRef);
       if (this.destroyed) return;
-      this._openDataChannel();
-    });
 
-    this.peer.on('error', (err) => {
-      if (this.destroyed) return;
-      if (err?.type === 'peer-unavailable') {
+      if (!snap.exists()) {
         this.onStatusChange?.('not_found');
-      } else {
-        this.onStatusChange?.('reconnecting');
-        this._scheduleReconnect();
+        return;
       }
-    });
 
-    this.peer.on('disconnected', () => {
-      if (this.destroyed) return;
-      this.onStatusChange?.('reconnecting');
-      this._scheduleReconnect();
-    });
-  }
+      // Track Firebase connection status (.info/connected)
+      const connRef = ref(db, '.info/connected');
+      const unsubConn = onValue(connRef, (cSnap) => {
+        if (this.destroyed) return;
+        const isConn = Boolean(cSnap.val());
+        if (isConn) {
+          this.onStatusChange?.('connected');
+          this._announcePresence();
+        } else {
+          this.onStatusChange?.('reconnecting');
+        }
+      });
+      this.unsubs.push(unsubConn);
 
-  _openDataChannel() {
-    if (this.destroyed || !this.peer) return;
-    const conn = this.peer.connect(this.hostPeerId, { reliable: true });
-    this.conn = conn;
+      // Listen to this player's personalized spoiler-free view
+      const viewRef = ref(db, `rooms/${this.roomCode}/views/${this.playerId}`);
+      const unsubView = onValue(viewRef, (vSnap) => {
+        if (this.destroyed) return;
+        const msg = vSnap.val();
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'STATE') {
+          this.onState?.(msg.state);
+        } else if (msg.type === 'KICKED') {
+          clearSession();
+          this.destroy();
+          this.onKicked?.();
+        }
+      });
+      this.unsubs.push(unsubView);
 
-    conn.on('open', () => {
-      if (this.destroyed) return;
-      this.onStatusChange?.('connected');
-      conn.send({
+      // Send initial JOIN
+      this._sendToInbox({
         type: 'JOIN',
         playerId: this.playerId,
         name: this.name,
         color: this.color,
+        ts: Date.now(),
       });
-    });
+    } catch {
+      if (!this.destroyed) this.onStatusChange?.('reconnecting');
+    }
+  }
 
-    conn.on('data', (msg) => {
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'STATE') {
-        this.onState?.(msg.state);
-      } else if (msg.type === 'KICKED') {
-        clearSession();
-        this.destroy();
-        this.onKicked?.();
-      }
-    });
-
-    conn.on('close', () => {
-      if (this.destroyed) return;
-      this.onStatusChange?.('reconnecting');
-      this._scheduleReconnect();
-    });
-
-    conn.on('error', () => {
-      if (this.destroyed) return;
-      this.onStatusChange?.('reconnecting');
-      this._scheduleReconnect();
+  _announcePresence() {
+    if (this.destroyed) return;
+    const presenceRef = ref(db, `rooms/${this.roomCode}/presence/${this.playerId}`);
+    onDisconnect(presenceRef).set(false).catch(() => {});
+    set(presenceRef, true).catch(() => {});
+    // Re-send JOIN on wake/reconnect so host refreshes our connected badge & state
+    this._sendToInbox({
+      type: 'JOIN',
+      playerId: this.playerId,
+      name: this.name,
+      color: this.color,
+      ts: Date.now(),
     });
   }
 
-  _scheduleReconnect() {
-    if (this.destroyed || this.reconnectTimer) return;
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      this.reconnect();
-    }, 2200);
+  _sendToInbox(payload) {
+    if (this.destroyed) return false;
+    const inboxRef = ref(db, `rooms/${this.roomCode}/inbox`);
+    push(inboxRef, sanitizeForRtdb(payload)).catch(() => {});
+    return true;
   }
 
   reconnect() {
@@ -155,36 +153,32 @@ export class ClientNetwork {
   }
 
   sendAction(action, payload = {}) {
-    if (this.conn && this.conn.open) {
-      this.conn.send({
-        type: 'ACTION',
-        playerId: this.playerId,
-        action,
-        payload,
-      });
-      return true;
+    return this._sendToInbox({
+      type: 'ACTION',
+      playerId: this.playerId,
+      action,
+      payload,
+      ts: Date.now(),
+    });
+  }
+
+  _cleanupSubs() {
+    for (const unsub of this.unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Ignore
+      }
     }
-    return false;
+    this.unsubs = [];
   }
 
   destroy() {
     this.destroyed = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this._cleanupSubs();
     window.removeEventListener('visibilitychange', this._handleVisibility);
     window.removeEventListener('online', this._handleVisibility);
-    if (this.conn) {
-      try {
-        this.conn.close();
-      } catch {
-        // Ignore
-      }
-    }
-    if (this.peer) {
-      try {
-        this.peer.destroy();
-      } catch {
-        // Ignore
-      }
-    }
+    const presenceRef = ref(db, `rooms/${this.roomCode}/presence/${this.playerId}`);
+    set(presenceRef, false).catch(() => {});
   }
 }

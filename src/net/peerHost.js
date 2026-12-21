@@ -1,6 +1,12 @@
-import Peer from 'peerjs';
-
-const PEER_PREFIX = 'hitster-party-v1-';
+import {
+  ref,
+  set,
+  remove,
+  onChildAdded,
+  onValue,
+  onDisconnect,
+} from 'firebase/database';
+import { db, sanitizeForRtdb } from './firebaseConfig';
 
 export function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -11,119 +17,105 @@ export function generateRoomCode() {
   return code;
 }
 
-export function roomCodeToPeerId(roomCode) {
-  return `${PEER_PREFIX}${roomCode.toUpperCase().trim()}`;
-}
-
 export class HostNetwork {
   constructor({ roomCode, onReady, onError, onPlayerMessage, onPlayerDisconnect }) {
     this.roomCode = roomCode.toUpperCase();
-    this.peerId = roomCodeToPeerId(this.roomCode);
     this.onReady = onReady;
     this.onError = onError;
     this.onPlayerMessage = onPlayerMessage;
     this.onPlayerDisconnect = onPlayerDisconnect;
 
-    this.connections = new Map(); // playerId -> DataConnection
-    this.connToPlayerId = new Map(); // conn.peer -> playerId
-    this.peer = null;
     this.destroyed = false;
+    this.unsubs = [];
+    this.knownOnline = new Set();
 
     this._init();
   }
 
-  _init() {
-    this.peer = new Peer(this.peerId, {
-      debug: 1,
-    });
+  async _init() {
+    try {
+      const roomRef = ref(db, `rooms/${this.roomCode}`);
+      const metaRef = ref(db, `rooms/${this.roomCode}/meta`);
+      const inboxRef = ref(db, `rooms/${this.roomCode}/inbox`);
+      const presenceRef = ref(db, `rooms/${this.roomCode}/presence`);
 
-    this.peer.on('open', (id) => {
-      if (this.destroyed) return;
-      this.onReady?.(id);
-    });
-
-    this.peer.on('connection', (conn) => {
-      conn.on('data', (msg) => {
-        if (!msg || typeof msg !== 'object') return;
-        if (msg.type === 'JOIN' && msg.playerId) {
-          this.connections.set(msg.playerId, conn);
-          this.connToPlayerId.set(conn.peer, msg.playerId);
-        }
-        const playerId = msg.playerId || this.connToPlayerId.get(conn.peer);
-        this.onPlayerMessage?.(playerId, msg, conn);
+      // Initialize clean room node
+      await set(roomRef, {
+        meta: {
+          roomCode: this.roomCode,
+          hostOnline: true,
+          createdAt: Date.now(),
+        },
       });
 
-      conn.on('close', () => {
-        const playerId = this.connToPlayerId.get(conn.peer);
-        if (playerId) {
-          // Only mark disconnected if this is still the active connection for that player
-          if (this.connections.get(playerId) === conn) {
-            this.connections.delete(playerId);
+      onDisconnect(metaRef).update({ hostOnline: false }).catch(() => {});
+
+      if (this.destroyed) return;
+      this.onReady?.(this.roomCode);
+
+      // Listen for incoming player messages (JOIN, ACTION)
+      const unsubInbox = onChildAdded(
+        inboxRef,
+        (snap) => {
+          if (this.destroyed) return;
+          const msg = snap.val();
+          // Clean up processed message immediately
+          remove(snap.ref).catch(() => {});
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.playerId) {
+            this.knownOnline.add(msg.playerId);
+          }
+          this.onPlayerMessage?.(msg.playerId, msg);
+        },
+        (err) => {
+          if (!this.destroyed) this.onError?.(err);
+        }
+      );
+      this.unsubs.push(unsubInbox);
+
+      // Track live presence disconnects
+      const unsubPresence = onValue(presenceRef, (snap) => {
+        if (this.destroyed) return;
+        const map = snap.val() || {};
+        for (const [playerId, isOnline] of Object.entries(map)) {
+          if (isOnline === false && this.knownOnline.has(playerId)) {
+            this.knownOnline.delete(playerId);
             this.onPlayerDisconnect?.(playerId);
+          } else if (isOnline === true) {
+            this.knownOnline.add(playerId);
           }
-          this.connToPlayerId.delete(conn.peer);
         }
       });
-
-      conn.on('error', () => {
-        // Handled by close
-      });
-    });
-
-    this.peer.on('disconnected', () => {
-      if (!this.destroyed && this.peer && !this.peer.destroyed) {
-        setTimeout(() => {
-          if (!this.destroyed && this.peer && !this.peer.destroyed) {
-            this.peer.reconnect();
-          }
-        }, 1500);
-      }
-    });
-
-    this.peer.on('error', (err) => {
-      if (this.destroyed) return;
-      this.onError?.(err);
-    });
+      this.unsubs.push(unsubPresence);
+    } catch (err) {
+      if (!this.destroyed) this.onError?.(err);
+    }
   }
 
   sendToPlayer(playerId, payload) {
-    const conn = this.connections.get(playerId);
-    if (conn && conn.open) {
-      try {
-        conn.send(payload);
-      } catch {
-        // Ignore transient send errors
-      }
-    }
+    if (this.destroyed || !playerId) return;
+    const viewRef = ref(db, `rooms/${this.roomCode}/views/${playerId}`);
+    set(viewRef, sanitizeForRtdb(payload)).catch(() => {});
   }
 
   kickPlayer(playerId) {
-    const conn = this.connections.get(playerId);
-    if (conn) {
-      try {
-        conn.send({ type: 'KICKED' });
-        conn.close();
-      } catch {
-        // Ignore
-      }
-      this.connections.delete(playerId);
-    }
+    if (!playerId) return;
+    const viewRef = ref(db, `rooms/${this.roomCode}/views/${playerId}`);
+    set(viewRef, { type: 'KICKED', ts: Date.now() }).catch(() => {});
+    this.knownOnline.delete(playerId);
   }
 
   destroy() {
     this.destroyed = true;
-    for (const conn of this.connections.values()) {
+    for (const unsub of this.unsubs) {
       try {
-        conn.close();
+        unsub();
       } catch {
         // Ignore
       }
     }
-    this.connections.clear();
-    this.connToPlayerId.clear();
-    if (this.peer) {
-      this.peer.destroy();
-      this.peer = null;
-    }
+    this.unsubs = [];
+    const metaRef = ref(db, `rooms/${this.roomCode}/meta`);
+    set(metaRef, { roomCode: this.roomCode, hostOnline: false }).catch(() => {});
   }
 }
