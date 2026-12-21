@@ -314,15 +314,39 @@ export default function PlayerView({ initialRoomCode, onBack }) {
             )}
 
             {view.phase === PHASES.PLACING && (
-              <p style={{ textAlign: 'center', color: '#94a3b8', margin: 0 }}>
-                Waiting for <strong>{view.activePlayerName}</strong> to place the card on their timeline...
-              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <p style={{ textAlign: 'center', color: '#94a3b8', margin: 0 }}>
+                  Waiting for <strong>{view.activePlayerName}</strong> to place the card on their timeline...
+                </p>
+                {view.config?.gameMode === 'traditional' && (
+                  <button
+                    className="btn btn-gold btn-lg"
+                    disabled={view.bonusAwardedThisTurn}
+                    onClick={() => send('AWARD_BONUS_TOKEN')}
+                  >
+                    <Star size={20} />
+                    {view.bonusAwardedThisTurn
+                      ? 'Bonus Token Awarded!'
+                      : 'Award +1 Token (Named Song + Artist)'}
+                  </button>
+                )}
+              </div>
             )}
 
             {view.phase === PHASES.STEAL_WINDOW && (
-              <p style={{ textAlign: 'center', color: '#ffb800', margin: 0, fontWeight: 700 }}>
-                ⚡ Steal Window open ({stealSecsLeft}s)...
-              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <p style={{ textAlign: 'center', color: '#ffb800', margin: 0, fontWeight: 700 }}>
+                  ⚡ {view.stealReason === 'TRADITIONAL_CHALLENGE' ? 'Challenge Window' : 'Steal Window'} open ({stealSecsLeft}s)...
+                </p>
+                {view.stealReason === 'TRADITIONAL_CHALLENGE' && (
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => send('SKIP_CHALLENGE_WINDOW')}
+                  >
+                    No Challenge — Reveal Now
+                  </button>
+                )}
+              </div>
             )}
 
             {view.phase === PHASES.STEAL_JUDGING && (
@@ -387,8 +411,20 @@ export default function PlayerView({ initialRoomCode, onBack }) {
             {view.isStealer ? '⚡ Place the Stolen Card!' : '🎯 Place Card in Your Timeline!'}
           </h2>
           <p style={{ margin: 0, textAlign: 'center', color: '#94a3b8', fontSize: '0.9rem' }}>
-            Tap where this song belongs chronologically. Same-year ties count either way!
+            {view.config?.gameMode === 'traditional' && !view.isStealer
+              ? 'Listen & tap where this song belongs in time. Say Song + Artist aloud for a Bonus Token!'
+              : 'Tap where this song belongs chronologically. Same-year ties count either way!'}
           </p>
+
+          {view.config?.gameMode === 'traditional' && !view.isStealer && (
+            <button
+              className="btn btn-sm"
+              disabled={(me?.tokens || 0) < 1}
+              onClick={() => send('SKIP_SONG')}
+            >
+              <SkipForward size={16} /> Skip / Redraw Song (1 🪙)
+            </button>
+          )}
 
           <div className="placement-list">
             <button
@@ -453,9 +489,11 @@ export default function PlayerView({ initialRoomCode, onBack }) {
                 <Zap size={26} style={{ verticalAlign: 'middle' }} /> STEAL! (1 🪙)
               </button>
               <p style={{ margin: 0, fontSize: '0.85rem', color: '#cbd5e1' }}>
-                {view.stealReason === 'ORDER_WRONG'
-                  ? 'You will jump straight to placing it on your timeline!'
-                  : 'Guess Song/Artist aloud for the Judge, then place it!'}
+                {view.stealReason === 'TRADITIONAL_CHALLENGE'
+                  ? `Think ${view.activePlayerName} placed it wrong? Buzz in to place it on YOUR timeline!`
+                  : view.stealReason === 'ORDER_WRONG'
+                    ? 'You will jump straight to placing it on your timeline!'
+                    : 'Guess Song/Artist aloud for the Judge, then place it!'}
               </p>
             </>
           ) : (

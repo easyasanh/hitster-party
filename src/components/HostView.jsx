@@ -157,7 +157,9 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
             deck: current.deck,
             usedSongIds: current.usedSongIds,
             currentCard: drawn.card,
-            phase: PHASES.LISTENING,
+            activeLockedSlot: null,
+            bonusAwardedThisTurn: false,
+            phase: prev.config.gameMode === 'traditional' ? PHASES.PLACING : PHASES.LISTENING,
             audioState: { isPlaying: false, ended: false, progress: 0, loading: false, error: null },
           }));
           return;
@@ -208,6 +210,9 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
         stealTimerRef.current = null;
         setState((prev) => {
           if (prev.phase !== PHASES.STEAL_WINDOW) return prev;
+          if (prev.stealReason === 'TRADITIONAL_CHALLENGE') {
+            return resolveTraditionalTurn(prev, null);
+          }
           return {
             ...prev,
             phase: PHASES.REVEAL,
@@ -232,6 +237,85 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
     };
   }, [state.phase, state.stealEndsAt]);
 
+  // Resolve Traditional Hitster turn (after challenge window expires or challenger places)
+  const resolveTraditionalTurn = (prev, challengerSlot) => {
+    audioRef.current?.stop();
+    const active = getActivePlayer(prev);
+    const stealer = getStealerPlayer(prev);
+    const activeOk = isValidPlacement(active.timeline, prev.activeLockedSlot, prev.currentCard.year);
+
+    if (activeOk) {
+      const newTimeline = insertCardIntoTimeline(active.timeline, prev.currentCard, prev.activeLockedSlot);
+      const won = newTimeline.length >= prev.config.cardsToWin;
+      if (won) sfx.playWin();
+      else sfx.playCorrect();
+      return {
+        ...prev,
+        players: prev.players.map((p) => (p.id === active.id ? { ...p, timeline: newTimeline } : p)),
+        phase: won ? PHASES.GAME_OVER : PHASES.REVEAL,
+        winnerId: won ? active.id : null,
+        previewSlot: null,
+        stealEndsAt: null,
+        lastOutcome: {
+          type: 'correct',
+          message: `${active.name} nailed the year placement!`,
+          detail: stealer
+            ? `${stealer.name}'s challenge failed (token spent).`
+            : `${prev.currentCard.year} fits right into their timeline.`,
+        },
+      };
+    }
+
+    // Active player was wrong — check if challenger succeeded
+    if (stealer && typeof challengerSlot === 'number') {
+      const stealOk = isValidPlacement(stealer.timeline, challengerSlot, prev.currentCard.year);
+      if (stealOk) {
+        const newTimeline = insertCardIntoTimeline(stealer.timeline, prev.currentCard, challengerSlot);
+        const won = newTimeline.length >= prev.config.cardsToWin;
+        if (won) sfx.playWin();
+        else sfx.playToken();
+        return {
+          ...prev,
+          players: prev.players.map((p) => (p.id === stealer.id ? { ...p, timeline: newTimeline } : p)),
+          phase: won ? PHASES.GAME_OVER : PHASES.REVEAL,
+          winnerId: won ? stealer.id : null,
+          previewSlot: null,
+          stealEndsAt: null,
+          lastOutcome: {
+            type: 'stolen',
+            message: `⚡ ${stealer.name} CHALLENGED & STOLE IT!`,
+            detail: `${active.name} missed the order, and ${stealer.name} placed ${prev.currentCard.year} correctly.`,
+          },
+        };
+      }
+      sfx.playWrong();
+      return {
+        ...prev,
+        phase: PHASES.REVEAL,
+        previewSlot: null,
+        stealEndsAt: null,
+        lastOutcome: {
+          type: 'wrong',
+          message: `Both ${active.name} and ${stealer.name} missed!`,
+          detail: 'Challenger spent 1 token — card discarded.',
+        },
+      };
+    }
+
+    sfx.playWrong();
+    return {
+      ...prev,
+      phase: PHASES.REVEAL,
+      previewSlot: null,
+      stealEndsAt: null,
+      lastOutcome: {
+        type: 'wrong',
+        message: `${active.name} missed the timeline order!`,
+        detail: 'No challenger stepped in — card discarded.',
+      },
+    };
+  };
+
   // Action Handlers (shared by remote phones AND host override)
   const handleGameAction = (playerId, action, payload = {}, isOverride = false) => {
     const s = stateRef.current;
@@ -241,7 +325,10 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
 
     // 1. Active player spends 1 token to Skip / Redraw Song
     if (action === 'SKIP_SONG') {
-      if (s.phase !== PHASES.LISTENING) return;
+      const canSkipPhase =
+        s.phase === PHASES.LISTENING ||
+        (s.config.gameMode === 'traditional' && s.phase === PHASES.PLACING);
+      if (!canSkipPhase) return;
       if (!isOverride && playerId !== active?.id) return;
       if (!isOverride && (!active || active.tokens < 1)) return;
 
@@ -255,14 +342,41 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
           ...prev,
           players: nextPlayers,
           phase: PHASES.LOADING_SONG,
-          round: prev.round, // same round, new song
+          round: prev.round,
           currentCard: null,
+          previewSlot: null,
+          activeLockedSlot: null,
+          bonusAwardedThisTurn: false,
         };
       });
-      // Force reload effect even though round number didn't change
-      setTimeout(() => {
-        setState((prev) => ({ ...prev }));
-      }, 0);
+      return;
+    }
+
+    // 1b. Traditional Mode: Judge awards bonus token for naming Song + Artist
+    if (action === 'AWARD_BONUS_TOKEN') {
+      if (s.config.gameMode !== 'traditional') return;
+      if (!isOverride && playerId !== judge?.id) return;
+      if (s.bonusAwardedThisTurn) return;
+      if (![PHASES.PLACING, PHASES.STEAL_WINDOW, PHASES.STEAL_PLACING, PHASES.REVEAL].includes(s.phase)) return;
+
+      sfx.playToken();
+      setState((prev) => ({
+        ...prev,
+        bonusAwardedThisTurn: true,
+        players: prev.players.map((p) =>
+          p.id === active?.id
+            ? { ...p, tokens: Math.min(prev.config.maxTokens, p.tokens + 1) }
+            : p
+        ),
+      }));
+      return;
+    }
+
+    // 1c. Traditional Mode: Skip remaining challenge countdown & reveal immediately
+    if (action === 'SKIP_CHALLENGE_WINDOW') {
+      if (s.phase !== PHASES.STEAL_WINDOW || s.stealReason !== 'TRADITIONAL_CHALLENGE') return;
+      if (!isOverride && playerId !== judge?.id) return;
+      setState((prev) => resolveTraditionalTurn(prev, null));
       return;
     }
 
@@ -339,6 +453,24 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
       if (typeof slotIndex !== 'number') return;
 
       if (s.phase === PHASES.PLACING && (isOverride || playerId === active?.id)) {
+        // Traditional Hitster: lock in placement, then open Challenge/Steal window BEFORE revealing!
+        if (s.config.gameMode === 'traditional') {
+          if (canAnyoneSteal(s)) {
+            sfx.playTick();
+            setState((prev) => ({
+              ...prev,
+              activeLockedSlot: slotIndex,
+              previewSlot: slotIndex,
+              phase: PHASES.STEAL_WINDOW,
+              stealReason: 'TRADITIONAL_CHALLENGE',
+              stealEndsAt: Date.now() + prev.config.stealSeconds * 1000,
+            }));
+          } else {
+            setState((prev) => resolveTraditionalTurn({ ...prev, activeLockedSlot: slotIndex }, null));
+          }
+          return;
+        }
+
         const ok = isValidPlacement(active.timeline, slotIndex, s.currentCard.year);
         if (ok) {
           audioRef.current?.stop();
@@ -390,6 +522,10 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
       }
 
       if (s.phase === PHASES.STEAL_PLACING && (isOverride || playerId === stealer?.id)) {
+        if (s.config.gameMode === 'traditional') {
+          setState((prev) => resolveTraditionalTurn(prev, slotIndex));
+          return;
+        }
         audioRef.current?.stop();
         const ok = isValidPlacement(stealer.timeline, slotIndex, s.currentCard.year);
         if (ok) {
@@ -446,7 +582,9 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
         // If active player missed SONG/ARTIST -> stealer must guess song/artist first (STEAL_JUDGING).
         // If active player only missed ORDER -> stealer skips straight to timeline placement (STEAL_PLACING).
         const nextPhase =
-          prev.stealReason === 'ORDER_WRONG' ? PHASES.STEAL_PLACING : PHASES.STEAL_JUDGING;
+          prev.stealReason === 'ORDER_WRONG' || prev.stealReason === 'TRADITIONAL_CHALLENGE'
+            ? PHASES.STEAL_PLACING
+            : PHASES.STEAL_JUDGING;
 
         return {
           ...prev,
@@ -773,11 +911,14 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
                   onClick={() => updateConfig({ gameMode: 'custom' })}
                 >
                   <strong>Song / Artist First</strong>
-                  <small>Judge + Buzz-In Stealing</small>
+                  <small>Guess song/artist → place → steal</small>
                 </button>
-                <button className="seg-btn" disabled>
+                <button
+                  className={`seg-btn ${state.config.gameMode === 'traditional' ? 'active' : ''}`}
+                  onClick={() => updateConfig({ gameMode: 'traditional' })}
+                >
                   <strong>Traditional Hitster</strong>
-                  <small>Placeholder — Coming Soon</small>
+                  <small>Place year first → challenge → +token for song+artist</small>
                 </button>
               </div>
             </div>
@@ -943,6 +1084,27 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
                     </button>
                   </>
                 )}
+                {state.config.gameMode === 'traditional' &&
+                  [PHASES.PLACING, PHASES.STEAL_WINDOW, PHASES.REVEAL].includes(state.phase) && (
+                    <>
+                      {!state.bonusAwardedThisTurn && (
+                        <button
+                          className="btn btn-sm btn-gold"
+                          onClick={() => handleGameAction(null, 'AWARD_BONUS_TOKEN', {}, true)}
+                        >
+                          ★ Bonus Token (Song+Artist)
+                        </button>
+                      )}
+                      {state.phase === PHASES.STEAL_WINDOW && (
+                        <button
+                          className="btn btn-sm btn-primary"
+                          onClick={() => handleGameAction(null, 'SKIP_CHALLENGE_WINDOW', {}, true)}
+                        >
+                          Reveal Now
+                        </button>
+                      )}
+                    </>
+                  )}
                 {state.phase === PHASES.REVEAL && (
                   <button className="btn btn-sm btn-primary" onClick={() => handleGameAction(null, 'NEXT_TURN', {}, true)}>
                     Next Turn
@@ -1004,11 +1166,22 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
               {state.phase === PHASES.PLACING && (
                 <>
                   <h2 className="stage-headline">
-                    Nice! <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span> is placing the card...
+                    {state.config.gameMode === 'traditional' ? (
+                      <>
+                        <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span> is placing the year!
+                      </>
+                    ) : (
+                      <>
+                        Nice! <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span> is placing the card...
+                      </>
+                    )}
                   </h2>
                   <p className="stage-sub">
-                    {state.lastOutcome?.message ? `★ ${state.lastOutcome.message} ` : ''}
-                    Watch their timeline below as they pick a year slot!
+                    {state.config.gameMode === 'traditional'
+                      ? state.bonusAwardedThisTurn
+                        ? '★ Bonus Token earned for naming Song + Artist! Lock in your timeline spot.'
+                        : 'Place the card in chronological order! Name Song + Artist aloud for a Bonus Token.'
+                      : `${state.lastOutcome?.message ? `★ ${state.lastOutcome.message} ` : ''}Watch their timeline below as they pick a year slot!`}
                   </p>
                 </>
               )}
@@ -1016,12 +1189,17 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
               {state.phase === PHASES.STEAL_WINDOW && (
                 <>
                   <h2 className="stage-headline" style={{ color: '#ffb800' }}>
-                    <Zap size={28} style={{ verticalAlign: 'middle' }} /> STEAL WINDOW OPEN!
+                    <Zap size={28} style={{ verticalAlign: 'middle' }} />{' '}
+                    {state.stealReason === 'TRADITIONAL_CHALLENGE'
+                      ? 'CHALLENGE / STEAL WINDOW!'
+                      : 'STEAL WINDOW OPEN!'}
                   </h2>
                   <p className="stage-sub">
-                    {state.stealReason === 'ORDER_WRONG'
-                      ? 'Wrong timeline spot! (Year still hidden!) First player with a token to buzz in places it!'
-                      : 'Missed Song/Artist! First player with a token to buzz in guesses & places it!'}
+                    {state.stealReason === 'TRADITIONAL_CHALLENGE'
+                      ? `${activePlayer?.name} locked in their spot! Think they're wrong? Buzz in with 1 Token to challenge!`
+                      : state.stealReason === 'ORDER_WRONG'
+                        ? 'Wrong timeline spot! (Year still hidden!) First player with a token to buzz in places it!'
+                        : 'Missed Song/Artist! First player with a token to buzz in guesses & places it!'}
                   </p>
                   <div className="steal-bar-wrap">
                     <div className="steal-bar-track">
@@ -1154,7 +1332,10 @@ export default function HostView({ initialAudioSource = 'itunes', spotifyNotice 
               const isJdg = p.id === judgePlayer?.id;
               const isStl = p.id === stealerPlayer?.id;
               const showLiveSlot =
-                (state.phase === PHASES.PLACING && isAct) ||
+                ((state.phase === PHASES.PLACING ||
+                  (state.phase === PHASES.STEAL_WINDOW &&
+                    state.stealReason === 'TRADITIONAL_CHALLENGE')) &&
+                  isAct) ||
                 (state.phase === PHASES.STEAL_PLACING && isStl);
 
               return (

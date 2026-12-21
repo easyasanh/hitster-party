@@ -49,7 +49,9 @@ export function createInitialGameState(roomCode) {
     judgeIndex: 0,
     currentCard: null, // NEVER sent to non-judge clients until REVEAL/GAME_OVER
     previewSlot: null, // live slot index while active/stealer is picking
-    stealReason: null, // 'SONG_WRONG' | 'ORDER_WRONG'
+    activeLockedSlot: null, // Traditional mode: active player's locked-in slot before challenge/reveal
+    bonusAwardedThisTurn: false, // Traditional mode: prevents double-tapping bonus token
+    stealReason: null, // 'SONG_WRONG' | 'ORDER_WRONG' | 'TRADITIONAL_CHALLENGE'
     stealerId: null,
     stealEndsAt: null,
     lastOutcome: null, // { type, message, detail, winnerName, earnedToken, cardPlacedBy }
@@ -154,6 +156,8 @@ export function startNewGame(state) {
     judgeIndex,
     currentCard: null,
     previewSlot: null,
+    activeLockedSlot: null,
+    bonusAwardedThisTurn: false,
     stealReason: null,
     stealerId: null,
     stealEndsAt: null,
@@ -188,6 +192,8 @@ export function advanceToNextTurn(state) {
     judgeIndex: nextJudge,
     currentCard: null,
     previewSlot: null,
+    activeLockedSlot: null,
+    bonusAwardedThisTurn: false,
     stealReason: null,
     stealerId: null,
     stealEndsAt: null,
@@ -239,6 +245,8 @@ export function buildClientView(state, playerId) {
     stealerName: stealer?.name || '',
     stealReason: state.stealReason,
     stealEndsAt: state.stealEndsAt,
+    activeLockedSlot: state.activeLockedSlot,
+    bonusAwardedThisTurn: state.bonusAwardedThisTurn,
     isJudge,
     isActive,
     isStealer,
