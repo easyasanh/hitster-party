@@ -15,9 +15,16 @@ import {
   Zap,
   ArrowRight,
   Trash2,
+  FastForward,
+  Music2,
 } from 'lucide-react';
 import { DECADES, GENRES } from '../data/songs';
 import { createAudioProvider } from '../audio/audioAdapter';
+import {
+  isSpotifyConnected,
+  startSpotifyLogin,
+  disconnectSpotify,
+} from '../audio/spotifyAuth';
 import { sfx } from '../audio/sfx';
 import { HostNetwork, generateRoomCode } from '../net/peerHost';
 import {
@@ -36,8 +43,14 @@ import {
   buildClientView,
 } from '../game/engine';
 
-export default function HostView({ onBack }) {
-  const [state, setState] = useState(() => createInitialGameState(generateRoomCode()));
+export default function HostView({ initialAudioSource = 'itunes', spotifyNotice = null, onBack }) {
+  const [state, setState] = useState(() => {
+    const base = createInitialGameState(generateRoomCode());
+    return {
+      ...base,
+      config: { ...base.config, audioSource: initialAudioSource },
+    };
+  });
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -45,6 +58,7 @@ export default function HostView({ onBack }) {
   const [peerStatus, setPeerStatus] = useState('connecting');
   const [showOverride, setShowOverride] = useState(false);
   const [stealRemainingMs, setStealRemainingMs] = useState(0);
+  const [spotifyConnected, setSpotifyConnected] = useState(() => isSpotifyConnected());
 
   const netRef = useRef(null);
   const audioRef = useRef(null);
@@ -85,9 +99,9 @@ export default function HostView({ onBack }) {
       .catch(() => {});
   }, [joinLink]);
 
-  // Initialize Audio Provider
+  // Initialize Audio Provider whenever audioSource changes
   useEffect(() => {
-    const provider = createAudioProvider('itunes');
+    const provider = createAudioProvider(state.config.audioSource);
     provider.setListeners({
       onStateChange: ({ isPlaying, ended }) => {
         setState((prev) => ({
@@ -104,7 +118,7 @@ export default function HostView({ onBack }) {
     });
     audioRef.current = provider;
     return () => provider.destroy();
-  }, []);
+  }, [state.config.audioSource]);
 
   // Load a playable song whenever we enter LOADING_SONG
   useEffect(() => {
@@ -730,11 +744,18 @@ export default function HostView({ onBack }) {
             <button
               className="btn btn-primary btn-lg"
               style={{ width: '100%' }}
-              disabled={state.players.length < 2}
+              disabled={
+                state.players.length < 2 ||
+                (state.config.audioSource === 'spotify' && !spotifyConnected)
+              }
               onClick={handleStartGame}
             >
               <Sparkles size={20} />
-              {state.players.length < 2 ? 'Need at least 2 players to start' : `Start Game (${state.players.length} Players)`}
+              {state.config.audioSource === 'spotify' && !spotifyConnected
+                ? 'Connect Spotify Premium first'
+                : state.players.length < 2
+                  ? 'Need at least 2 players to start'
+                  : `Start Game (${state.players.length} Players)`}
             </button>
           </div>
 
@@ -771,11 +792,66 @@ export default function HostView({ onBack }) {
                   <strong>iTunes 30s Previews</strong>
                   <small>Zero login, spoiler-free</small>
                 </button>
-                <button className="seg-btn" disabled>
+                <button
+                  className={`seg-btn ${state.config.audioSource === 'spotify' ? 'active' : ''}`}
+                  onClick={() => updateConfig({ audioSource: 'spotify' })}
+                >
                   <strong>Spotify Web Playback</strong>
-                  <small>Optional Adapter — Coming Soon</small>
+                  <small>Full tracks (Premium)</small>
                 </button>
               </div>
+
+              {state.config.audioSource === 'spotify' && (
+                <div
+                  style={{
+                    marginTop: '0.65rem',
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: 12,
+                    background: 'rgba(29, 185, 84, 0.12)',
+                    border: '1px solid rgba(29, 185, 84, 0.4)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  {spotifyConnected ? (
+                    <>
+                      <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#4ade80' }}>
+                        ✓ Spotify Premium Connected (Spoiler-Free)
+                      </span>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => {
+                          disconnectSpotify();
+                          setSpotifyConnected(false);
+                        }}
+                      >
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ fontSize: '0.84rem', color: '#cbd5e1' }}>
+                        Sign in with Spotify Premium to play full songs on the projector.
+                      </span>
+                      <button
+                        className="btn btn-sm"
+                        style={{ background: '#1db954', color: '#04140a', border: 'none' }}
+                        onClick={() => startSpotifyLogin()}
+                      >
+                        <Music2 size={15} /> Connect Spotify
+                      </button>
+                    </>
+                  )}
+                  {spotifyNotice && (
+                    <div style={{ width: '100%', fontSize: '0.8rem', color: '#fde68a' }}>
+                      {spotifyNotice}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="config-group">
@@ -901,7 +977,11 @@ export default function HostView({ onBack }) {
               {state.phase === PHASES.LOADING_SONG && (
                 <>
                   <h2 className="stage-headline">Cueing up the next track...</h2>
-                  <p className="stage-sub">Fetching a spoiler-free preview from iTunes.</p>
+                  <p className="stage-sub">
+                    {state.config.audioSource === 'spotify'
+                      ? 'Fetching a spoiler-free full track from Spotify...'
+                      : 'Fetching a spoiler-free preview from iTunes...'}
+                  </p>
                 </>
               )}
 
@@ -1041,10 +1121,20 @@ export default function HostView({ onBack }) {
                       className="btn"
                       disabled={state.audioState.loading || state.phase === PHASES.LOADING_SONG}
                       onClick={() => audioRef.current?.replay().catch(() => {})}
-                      title="Replay clip"
+                      title="Replay from start"
                     >
                       <RotateCcw size={18} />
                     </button>
+                    {state.config.audioSource === 'spotify' && (
+                      <button
+                        className="btn"
+                        disabled={!state.audioState.isPlaying}
+                        onClick={() => audioRef.current?.skipForward(30000).catch(() => {})}
+                        title="Skip ahead 30 seconds"
+                      >
+                        <FastForward size={18} /> +30s
+                      </button>
+                    )}
                   </div>
                   <div className="progress-track">
                     <div

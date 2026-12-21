@@ -162,7 +162,7 @@ export default function PlayerView({ initialRoomCode, onBack }) {
               <input
                 className="input-field"
                 maxLength={18}
-                placeholder="e.g. Alex"
+                placeholder="e.g. Sachimi"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required

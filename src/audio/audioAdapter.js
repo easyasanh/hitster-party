@@ -1,6 +1,8 @@
-// Audio provider abstraction: iTunes Search API (default) + Spotify placeholder adapter.
+// Audio provider abstraction: iTunes Search API (30s previews) + Spotify Web Playback SDK (full tracks).
+import { getValidSpotifyAccessToken } from './spotifyAuth';
 
 const previewCache = new Map();
+const spotifyUriCache = new Map();
 
 function normalize(str) {
   return (str || '')
@@ -9,6 +11,27 @@ function normalize(str) {
     .replace(/[^a-z0-9\s]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function scoreTrackMatch(song, candidateTitle, candidateArtist, extraRaw = '') {
+  const primaryArtist = song.artist.split(/feat\.|&|,/i)[0].trim();
+  const normTitle = normalize(song.title);
+  const normArtist = normalize(primaryArtist);
+  const t = normalize(candidateTitle);
+  const a = normalize(candidateArtist);
+
+  let score = 0;
+  if (t === normTitle) score += 50;
+  else if (t.includes(normTitle) || normTitle.includes(t)) score += 25;
+
+  if (a === normArtist) score += 50;
+  else if (a.includes(normArtist) || normArtist.includes(a)) score += 25;
+
+  const rawLower = `${candidateTitle} ${candidateArtist} ${extraRaw}`.toLowerCase();
+  if (/karaoke|tribute|cover|made famous|instrumental|acoustic|live at|remix/.test(rawLower)) {
+    score -= 40;
+  }
+  return score;
 }
 
 async function fetchItunesPreviewUrl(song) {
@@ -33,30 +56,11 @@ async function fetchItunesPreviewUrl(song) {
       throw new Error(`No preview available for ${song.title}`);
     }
 
-    const normTitle = normalize(song.title);
-    const normArtist = normalize(primaryArtist);
-
-    // Score matches to avoid karaoke/cover/live versions
     let best = results[0];
     let bestScore = -999;
 
     for (const item of results) {
-      const t = normalize(item.trackName);
-      const a = normalize(item.artistName);
-      let score = 0;
-
-      if (t === normTitle) score += 50;
-      else if (t.includes(normTitle) || normTitle.includes(t)) score += 25;
-
-      if (a === normArtist) score += 50;
-      else if (a.includes(normArtist) || normArtist.includes(a)) score += 25;
-
-      // Penalize karaoke / tribute / cover / live versions
-      const rawLower = `${item.trackName} ${item.artistName} ${item.collectionName || ''}`.toLowerCase();
-      if (/karaoke|tribute|cover|made famous|instrumental|acoustic|live at|remix/.test(rawLower)) {
-        score -= 40;
-      }
-
+      const score = scoreTrackMatch(song, item.trackName, item.artistName, item.collectionName || '');
       if (score > bestScore) {
         bestScore = score;
         best = item;
@@ -115,7 +119,6 @@ export class ITunesAudioProvider {
     this.audio.src = previewUrl;
     this.audio.currentTime = 0;
 
-    // Wait briefly until audio metadata/canplay is ready
     await new Promise((resolve, reject) => {
       const onReady = () => {
         cleanup();
@@ -127,7 +130,7 @@ export class ITunesAudioProvider {
       };
       const timer = setTimeout(() => {
         cleanup();
-        resolve(); // proceed even if slow
+        resolve();
       }, 4500);
       const cleanup = () => {
         clearTimeout(timer);
@@ -160,6 +163,10 @@ export class ITunesAudioProvider {
     await this.audio.play();
   }
 
+  async skipForward() {
+    // 30s clips don't need skip forward
+  }
+
   stop() {
     this.audio.pause();
     this.audio.currentTime = 0;
@@ -172,19 +179,265 @@ export class ITunesAudioProvider {
   }
 }
 
+// ================= SPOTIFY WEB PLAYBACK SDK PROVIDER =================
+let spotifySdkPromise = null;
+
+function loadSpotifySdk() {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  if (window.Spotify && window.Spotify.Player) return Promise.resolve(window.Spotify);
+  if (spotifySdkPromise) return spotifySdkPromise;
+
+  spotifySdkPromise = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timed out loading Spotify Web Playback SDK')), 12000);
+    window.onSpotifyWebPlaybackSDKReady = () => {
+      clearTimeout(timeout);
+      resolve(window.Spotify);
+    };
+    const script = document.createElement('script');
+    script.src = 'https://sdk.scdn.co/spotify-player.js';
+    script.async = true;
+    script.onerror = () => {
+      clearTimeout(timeout);
+      reject(new Error('Failed to load Spotify SDK script'));
+    };
+    document.body.appendChild(script);
+  });
+  return spotifySdkPromise;
+}
+
+async function fetchSpotifyTrackUri(song, accessToken) {
+  if (spotifyUriCache.has(song.id)) {
+    return spotifyUriCache.get(song.id);
+  }
+
+  const primaryArtist = song.artist.split(/feat\.|&|,/i)[0].trim();
+  const query = `${song.title} ${primaryArtist}`;
+  const url = `https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track&limit=8`;
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) throw new Error(`Spotify search failed (${res.status})`);
+  const data = await res.json();
+  const items = data.tracks?.items || [];
+  if (!items.length) throw new Error(`No Spotify track found for ${song.title}`);
+
+  let best = items[0];
+  let bestScore = -999;
+
+  for (const item of items) {
+    const artistNames = (item.artists || []).map((a) => a.name).join(' ');
+    const score = scoreTrackMatch(song, item.name, artistNames, item.album?.name || '');
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+
+  spotifyUriCache.set(song.id, best.uri);
+  return best.uri;
+}
+
 export class SpotifyAudioProvider {
   constructor() {
     this.name = 'spotify';
+    this.player = null;
+    this.deviceId = null;
+    this.initPromise = null;
+    this.currentTrackUri = null;
+    this.startedCurrentTrack = false;
+    this.lastPositionMs = 0;
+    this.lastDurationMs = 0;
+    this.isPlaying = false;
+    this.pollTimer = null;
+    this.listeners = {
+      onStateChange: null,
+      onProgress: null,
+    };
   }
-  setListeners() {}
-  async loadTrack() {
-    throw new Error('Spotify Web Playback SDK integration is not configured yet.');
+
+  setListeners({ onStateChange, onProgress }) {
+    this.listeners.onStateChange = onStateChange;
+    this.listeners.onProgress = onProgress;
   }
-  async play() {}
-  pause() {}
-  async replay() {}
-  stop() {}
-  destroy() {}
+
+  async _ensurePlayer() {
+    if (this.player && this.deviceId) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      const Spotify = await loadSpotifySdk();
+      // Validate token before creating player
+      await getValidSpotifyAccessToken();
+
+      await new Promise((resolve, reject) => {
+        const player = new Spotify.Player({
+          name: 'Hitster Party Projector',
+          getOAuthToken: (cb) => {
+            getValidSpotifyAccessToken()
+              .then((t) => cb(t))
+              .catch(() => cb(''));
+          },
+          volume: 0.9,
+        });
+
+        const timeout = setTimeout(() => {
+          reject(new Error('Spotify player took too long to initialize.'));
+        }, 12000);
+
+        player.addListener('ready', ({ device_id }) => {
+          clearTimeout(timeout);
+          this.deviceId = device_id;
+          resolve();
+        });
+
+        player.addListener('not_ready', () => {
+          this.deviceId = null;
+        });
+
+        player.addListener('initialization_error', ({ message }) => {
+          clearTimeout(timeout);
+          reject(new Error(message));
+        });
+
+        player.addListener('authentication_error', ({ message }) => {
+          clearTimeout(timeout);
+          reject(new Error(`Spotify auth error: ${message}`));
+        });
+
+        player.addListener('account_error', ({ message }) => {
+          clearTimeout(timeout);
+          reject(new Error(`Spotify Premium required: ${message}`));
+        });
+
+        player.addListener('player_state_changed', (st) => {
+          if (!st) return;
+          this.isPlaying = !st.paused;
+          this.lastPositionMs = st.position || 0;
+          this.lastDurationMs = st.duration || 0;
+
+          this.listeners.onStateChange?.({
+            isPlaying: this.isPlaying,
+            ended: st.paused && st.position === 0 && st.track_window?.previous_tracks?.length > 0,
+          });
+
+          if (this.lastDurationMs > 0) {
+            this.listeners.onProgress?.({
+              currentTime: this.lastPositionMs / 1000,
+              duration: this.lastDurationMs / 1000,
+              progress: this.lastPositionMs / this.lastDurationMs,
+            });
+          }
+        });
+
+        this.player = player;
+        player.connect();
+      });
+
+      this.pollTimer = setInterval(async () => {
+        if (!this.player || !this.isPlaying) return;
+        const st = await this.player.getCurrentState().catch(() => null);
+        if (st && st.duration > 0) {
+          this.lastPositionMs = st.position;
+          this.lastDurationMs = st.duration;
+          this.listeners.onProgress?.({
+            currentTime: st.position / 1000,
+            duration: st.duration / 1000,
+            progress: st.position / st.duration,
+          });
+        }
+      }, 500);
+    })();
+
+    try {
+      await this.initPromise;
+    } catch (err) {
+      this.initPromise = null;
+      throw err;
+    }
+  }
+
+  async loadTrack(song) {
+    await this._ensurePlayer();
+    this.stop();
+    const token = await getValidSpotifyAccessToken();
+    const uri = await fetchSpotifyTrackUri(song, token);
+    this.currentTrackUri = uri;
+    this.startedCurrentTrack = false;
+    this.lastPositionMs = 0;
+    this.listeners.onProgress?.({ currentTime: 0, duration: 1, progress: 0 });
+    return { uri };
+  }
+
+  async play() {
+    if (!this.currentTrackUri) return;
+    await this._ensurePlayer();
+    if (this.player?.activateElement) {
+      await this.player.activateElement().catch(() => {});
+    }
+
+    if (!this.startedCurrentTrack) {
+      const token = await getValidSpotifyAccessToken();
+      const res = await fetch(
+        `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(this.deviceId)}`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            uris: [this.currentTrackUri],
+            position_ms: 0,
+          }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(`Spotify playback failed (${res.status})`);
+      }
+      this.startedCurrentTrack = true;
+    } else {
+      await this.player.resume();
+    }
+  }
+
+  pause() {
+    this.player?.pause().catch(() => {});
+  }
+
+  async replay() {
+    if (!this.currentTrackUri) return;
+    this.startedCurrentTrack = false;
+    await this.play();
+  }
+
+  async skipForward(ms = 30000) {
+    if (!this.player || !this.startedCurrentTrack) return;
+    const st = await this.player.getCurrentState().catch(() => null);
+    if (!st) return;
+    const target = Math.min(st.duration - 5000, (st.position || 0) + ms);
+    if (target > 0) {
+      await this.player.seek(target).catch(() => {});
+    }
+  }
+
+  stop() {
+    this.isPlaying = false;
+    this.startedCurrentTrack = false;
+    this.player?.pause().catch(() => {});
+    this.listeners.onStateChange?.({ isPlaying: false, ended: false });
+  }
+
+  destroy() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.stop();
+    if (this.player) {
+      this.player.disconnect();
+      this.player = null;
+    }
+    this.deviceId = null;
+    this.initPromise = null;
+  }
 }
 
 export function createAudioProvider(type = 'itunes') {

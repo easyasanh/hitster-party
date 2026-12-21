@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Tv, Smartphone, Disc3 } from 'lucide-react';
 import HostView from './components/HostView';
 import PlayerView from './components/PlayerView';
+import { handleSpotifyCallbackIfPresent } from './audio/spotifyAuth';
 
 function getInitialRoomFromUrl() {
   if (typeof window === 'undefined') return '';
@@ -12,9 +13,35 @@ function getInitialRoomFromUrl() {
 export default function App() {
   const urlRoom = getInitialRoomFromUrl();
   const [role, setRole] = useState(urlRoom ? 'player' : 'landing');
+  const [spotifyAuthMessage, setSpotifyAuthMessage] = useState(null);
+  const [preferSpotify, setPreferSpotify] = useState(false);
+
+  // Handle Spotify PKCE OAuth redirect back to https://hitster.hariz.co.uk/
+  useEffect(() => {
+    handleSpotifyCallbackIfPresent().then((res) => {
+      if (res?.handled) {
+        setRole('host');
+        if (res.ok) {
+          setPreferSpotify(true);
+          setSpotifyAuthMessage('Spotify Premium connected!');
+        } else if (res.error) {
+          setSpotifyAuthMessage(res.error);
+        }
+      }
+    });
+  }, []);
 
   if (role === 'host') {
-    return <HostView onBack={() => setRole('landing')} />;
+    return (
+      <HostView
+        initialAudioSource={preferSpotify ? 'spotify' : 'itunes'}
+        spotifyNotice={spotifyAuthMessage}
+        onBack={() => {
+          setSpotifyAuthMessage(null);
+          setRole('landing');
+        }}
+      />
+    );
   }
 
   if (role === 'player') {
@@ -22,7 +49,6 @@ export default function App() {
       <PlayerView
         initialRoomCode={urlRoom}
         onBack={() => {
-          // Strip ?room= from URL when going back
           if (window.location.search) {
             window.history.replaceState({}, '', window.location.pathname);
           }
