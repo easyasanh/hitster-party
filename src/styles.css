@@ -1028,3 +1028,23 @@ html, body, #root {
   background: #f0b152 !important;
 }
 
+
+/* === DEDUPLICATE CHROME WHEN EMBEDDED INSIDE HARIZ.CO.UK UNIFIED SHELL === */
+.is-embedded .lang-toggle,
+.is-embedded .room-pill,
+.is-embedded .room-badge,
+.is-embedded .room-code-pill,
+.is-embedded .logo-inline,
+.is-embedded .phone-header,
+.is-embedded .phone-topbar,
+.is-embedded .player-topbar,
+.is-embedded .host-topbar > .btn:last-child,
+.is-embedded .host-topbar__left > button,
+.is-embedded .host-header > button:first-child,
+.is-embedded .host-header-actions > button:last-child,
+.is-embedded .btn-back-lobby,
+.is-embedded .back-lobby-btn,
+.is-embedded .exit-btn {
+  display: none !important;
+}
+
