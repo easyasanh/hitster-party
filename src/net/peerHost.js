@@ -9,7 +9,7 @@ import {
 } from 'firebase/database';
 import { db, sanitizeForRtdb } from './firebaseConfig';
 
-export const LOBBY_URL = 'https://hariz.co.uk';
+export const LOBBY_URL = 'https://boardroomarcade.com';
 
 export function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

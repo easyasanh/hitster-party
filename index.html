@@ -10,7 +10,20 @@
       href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800;900&family=Space+Grotesk:wght@500;700&display=swap"
       rel="stylesheet"
     />
-      <script>if(location.search.includes("embed=1"))document.documentElement.classList.add("is-embedded");</script>
+      <script>
+if(location.search.includes("embed=1")){
+  document.documentElement.classList.add("is-embedded");
+  const RX=/^(←\s*)?(back to lobby|back to menu|return to lobby|switch game|party hub|exit|quitter|retour au salon|salon party|changer de jeu|accueil|menu principal)$/i;
+  const hideDups=()=>{
+    document.querySelectorAll("button,a").forEach(el=>{
+      const txt=(el.textContent||"").replace(/\s+/g," ").trim();
+      if(RX.test(txt)) el.style.display="none";
+    });
+  };
+  new MutationObserver(hideDups).observe(document.documentElement,{childList:true,subtree:true});
+  window.addEventListener("DOMContentLoaded",hideDups);
+}
+</script>
   </head>
   <body>
     <div id="root"></div>

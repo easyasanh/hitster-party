@@ -2,7 +2,7 @@ import { ref, get, set } from 'firebase/database';
 import { db } from './firebaseConfig';
 
 const LANG_KEY = 'hariz_party_lang';
-export const LOBBY_URL = 'https://hariz.co.uk';
+export const LOBBY_URL = 'https://boardroomarcade.com';
 
 export function getInitialLang() {
   if (typeof window !== 'undefined') {

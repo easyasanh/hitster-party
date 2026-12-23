@@ -154,7 +154,7 @@ export default function App() {
           href={LOBBY_URL}
           style={{ color: '#94a3b8', fontSize: '0.9rem', textDecoration: 'underline' }}
         >
-          {lang === 'fr' ? '← Retour au salon Hariz Party' : '← Back to Hariz Party Hub'}
+          {lang === 'fr' ? '← Retour à Boardroom Arcade' : '← Back to Boardroom Arcade'}
         </a>
       </div>
     </div>

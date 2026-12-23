@@ -13,7 +13,7 @@ const SCOPES = [
 ].join(' ');
 
 export function getSpotifyRedirectUri() {
-  if (typeof window === 'undefined') return 'https://hitster.hariz.co.uk/';
+  if (typeof window === 'undefined') return 'https://boardroomarcade.com/games/hitster/';
   // Ensure trailing slash matches registered Redirect URI https://hitster.hariz.co.uk/
   const path = window.location.pathname.endsWith('/')
     ? window.location.pathname
