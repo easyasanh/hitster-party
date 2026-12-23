@@ -254,7 +254,7 @@ export default function HostView({
             stealEndsAt: null,
             lastOutcome: {
               type: 'discarded',
-              message: 'No one stole it — card discarded!',
+              message: 'No one stole it. Card discarded!',
               detail:
                 prev.stealReason === 'ORDER_WRONG'
                   ? 'Active player missed the timeline order, and nobody buzzed in.'
@@ -332,7 +332,7 @@ export default function HostView({
         lastOutcome: {
           type: 'wrong',
           message: `Both ${active.name} and ${stealer.name} missed!`,
-          detail: 'Challenger spent 1 token — card discarded.',
+          detail: 'Challenger spent 1 token. Card discarded.',
         },
       };
     }
@@ -346,7 +346,7 @@ export default function HostView({
       lastOutcome: {
         type: 'wrong',
         message: `${active.name} missed the timeline order!`,
-        detail: 'No challenger stepped in — card discarded.',
+        detail: 'No challenger stepped in. Card discarded.',
       },
     };
   };
@@ -548,7 +548,7 @@ export default function HostView({
               lastOutcome: {
                 type: 'wrong',
                 message: `Wrong timeline spot for ${active.name}!`,
-                detail: 'Card discarded — no one available to steal.',
+                detail: 'Card discarded. No one available to steal.',
               },
             }));
           }
@@ -592,7 +592,7 @@ export default function HostView({
             lastOutcome: {
               type: 'wrong',
               message: `${stealer.name}'s steal missed the timeline!`,
-              detail: 'Token spent — card discarded.',
+              detail: 'Token spent. Card discarded.',
             },
           }));
         }
@@ -654,7 +654,7 @@ export default function HostView({
           lastOutcome: {
             type: 'wrong',
             message: `${stealer?.name}'s steal guess was wrong!`,
-            detail: 'Token spent — card discarded.',
+            detail: 'Token spent. Card discarded.',
           },
         }));
       }
@@ -1183,7 +1183,7 @@ export default function HostView({
             {/* Phase Info */}
             <div>
               <div className="phase-kicker">
-                Round {state.round} • Judge: {judgePlayer?.name || '—'}
+                Round {state.round} • Judge: {judgePlayer?.name || '-'}
               </div>
 
               {state.phase === PHASES.LOADING_SONG && (

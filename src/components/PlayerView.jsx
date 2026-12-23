@@ -303,7 +303,7 @@ export default function PlayerView({
         view.phase !== PHASES.GAME_OVER && (
           <div className="phone-card" style={{ borderColor: '#a855f7' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', color: '#d8b4fe', fontWeight: 800 }}>
-              <Scale size={18} /> YOU ARE THE JUDGE — DON'T SHOW YOUR SCREEN!
+              <Scale size={18} /> YOU ARE THE JUDGE: DON'T SHOW YOUR SCREEN!
             </div>
 
             {(view.secretCard || view.revealedCard) && (
@@ -370,7 +370,7 @@ export default function PlayerView({
                     className="btn btn-primary"
                     onClick={() => send('SKIP_CHALLENGE_WINDOW')}
                   >
-                    No Challenge — Reveal Now
+                    No Challenge, Reveal Now
                   </button>
                 )}
               </div>
@@ -510,7 +510,7 @@ export default function PlayerView({
           ) : canStealNow ? (
             <>
               <div style={{ fontWeight: 800, color: '#ffb800' }}>
-                {stealSecsLeft}s LEFT — FIRST TO TAP STEALS!
+                {stealSecsLeft}s LEFT. FIRST TO TAP STEALS!
               </div>
               <button className="steal-buzzer" onClick={() => send('STEAL_BUZZ')}>
                 <Zap size={26} style={{ verticalAlign: 'middle' }} /> STEAL! (1 🪙)
@@ -525,7 +525,7 @@ export default function PlayerView({
             </>
           ) : (
             <p style={{ margin: 0, color: '#94a3b8' }}>
-              Steal Window open ({stealSecsLeft}s) — you need at least 1 🪙 token to steal.
+              Steal Window open ({stealSecsLeft}s). You need at least 1 🪙 token to steal.
             </p>
           )}
         </div>
@@ -573,7 +573,7 @@ export default function PlayerView({
                   {view.phase === PHASES.STEAL_PLACING && `⚡ ${view.stealerName} is placing the stolen card...`}
                 </h3>
                 <p style={{ margin: 0, color: '#94a3b8', fontSize: '0.9rem' }}>
-                  Listen closely — if they miss, you can buzz in with 1 🪙 to steal!
+                  Listen closely. If they miss, you can buzz in with 1 🪙 to steal!
                 </p>
               </>
             )}

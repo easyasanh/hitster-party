@@ -120,8 +120,8 @@ export default function App() {
       <h1 className="landing-title">HITSTER PARTY</h1>
       <p className="landing-sub">
         {lang === 'fr'
-          ? 'Affichez sur la télé, scannez sur vos téléphones, devinez le hit, placez-le dans le temps — et volez avec vos jetons !'
-          : 'Open on the main screen, scan in on your phones, guess the hit, place it in time — and buzz in with a token to steal!'}
+          ? 'Affichez sur la télé, scannez sur vos téléphones, devinez le hit, placez-le dans le temps, et volez avec vos jetons !'
+          : 'Open on the main screen, scan in on your phones, guess the hit, place it in time, and buzz in with a token to steal!'}
       </p>
 
       <div className="landing-cards">
