@@ -979,3 +979,50 @@ button:disabled {
   gap: 0.75rem;
   flex-wrap: wrap;
 }
+
+/* === PINE & OCHRE — SAUL BASS CUT-PAPER (STAGE 1: WHISPER ACCENT ±0.7°) === */
+:root {
+  --bg: #14453a !important;
+  --bg-elevated: #111312 !important;
+  --bg-card: #f4ebd9 !important;
+  --surface: #111312 !important;
+  --pink: #e59f3c !important;
+  --gold: #e59f3c !important;
+  --mint: #2c6e5d !important;
+  --primary: #e59f3c !important;
+}
+html, body, #root {
+  background-color: #14453a !important;
+  background-image: radial-gradient(rgba(0,0,0,0.085) 1px, transparent 0) !important;
+  background-size: 7px 7px !important;
+  color: #f4ebd9 !important;
+}
+/* Variable in-game cards get subtle ±0.7° Whisper Accent */
+.song-card:nth-child(odd),
+.easel-card:nth-child(odd),
+.duel-card:first-child {
+  transform: rotate(-0.7deg);
+}
+.song-card:nth-child(even),
+.easel-card:nth-child(even),
+.duel-card:last-child {
+  transform: rotate(0.7deg);
+}
+.stage-card, .panel, .timeline-row, .phone-card {
+  border-radius: 6px !important;
+  box-shadow: 5px 5px 0 rgba(0,0,0,0.28) !important;
+}
+.stage-card {
+  background: #111312 !important;
+  border: 2px solid rgba(244,235,217,0.22) !important;
+}
+.btn-primary {
+  background: #e59f3c !important;
+  color: #111312 !important;
+  border-radius: 4px !important;
+  box-shadow: 3px 3px 0 rgba(0,0,0,0.3) !important;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #f0b152 !important;
+}
+
