@@ -984,7 +984,9 @@ button:disabled {
 :root {
   --bg: #14453a !important;
   --bg-elevated: #111312 !important;
-  --bg-card: #f4ebd9 !important;
+  --bg-card: #1a2621 !important;
+  --text: #f4ebd9 !important;
+  --text-muted: #c2d1c8 !important;
   --surface: #111312 !important;
   --pink: #e59f3c !important;
   --gold: #e59f3c !important;
