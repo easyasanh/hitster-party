@@ -120,7 +120,7 @@ export default function App() {
       <h1 className="landing-title">HITSTER PARTY</h1>
       <p className="landing-sub">
         {lang === 'fr'
-          ? 'Affichez sur la télé, scannez sur vos téléphones, devinez le hit, placez-le dans le temps, et volez avec vos jetons !'
+          ? 'Affichez sur le grand écran, scannez sur vos téléphones, devinez le hit, placez-le dans le temps, et volez avec vos jetons !'
           : 'Open on the main screen, scan in on your phones, guess the hit, place it in time, and buzz in with a token to steal!'}
       </p>
 
@@ -129,7 +129,7 @@ export default function App() {
           <div className="mode-icon">
             <Tv size={26} />
           </div>
-          <h2>{lang === 'fr' ? 'Animer sur la Télé' : 'Host on Main Screen'}</h2>
+          <h2>{lang === 'fr' ? 'Animer sur le Grand Écran' : 'Host on The Big Screen'}</h2>
           <p>
             {lang === 'fr'
               ? 'Ouvrez sur votre ordinateur connecté à la télé. Joue la musique sans spoiler et affiche chaque chronologie.'
