@@ -848,21 +848,25 @@ export default function HostView({
             </>
           )}
 
-          {state.phase === PHASES.LOBBY && (
-            <button className="btn btn-sm" onClick={onBack}>
-              {lang === 'fr' ? 'Quitter' : 'Exit'}
-            </button>
-          )}
-          <button className="btn btn-sm" onClick={handleReturnToPartyHub}>
-            {lang === 'fr' ? 'Salon Party' : 'Party Hub'}
-          </button>
-          {onLangChange && (
-            <button
-              className="btn btn-sm"
-              onClick={() => onLangChange(lang === 'en' ? 'fr' : 'en')}
-            >
-              {lang === 'en' ? 'FR' : 'EN'}
-            </button>
+          {!window.location.search.includes('embed=1') && (
+            <>
+              {state.phase === PHASES.LOBBY && (
+                <button className="btn btn-sm" onClick={onBack}>
+                  {lang === 'fr' ? 'Quitter' : 'Exit'}
+                </button>
+              )}
+              <button className="btn btn-sm" onClick={handleReturnToPartyHub}>
+                {lang === 'fr' ? 'Salon Party' : 'Party Hub'}
+              </button>
+              {onLangChange && (
+                <button
+                  className="btn btn-sm"
+                  onClick={() => onLangChange(lang === 'en' ? 'fr' : 'en')}
+                >
+                  {lang === 'en' ? 'FR' : 'EN'}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
