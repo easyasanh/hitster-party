@@ -805,7 +805,7 @@ button:disabled {
 
 /* ================= PLAYER PHONE UI ================= */
 .phone-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   max-width: 480px;
   margin: 0 auto;
   padding: 1rem 1rem 2.5rem;
@@ -1035,7 +1035,8 @@ html, body, #root {
 .is-embedded .room-badge,
 .is-embedded .room-code-pill,
 .is-embedded .logo-inline,
-.is-embedded .phone-header,
+.is-embedded .phone-header .player-ident,
+.is-embedded .phone-header button,
 .is-embedded .phone-topbar,
 .is-embedded .player-topbar,
 .is-embedded .host-topbar > .btn:last-child,
@@ -1046,5 +1047,14 @@ html, body, #root {
 .is-embedded .back-lobby-btn,
 .is-embedded .exit-btn {
   display: none !important;
+}
+
+.is-embedded .phone-header {
+  justify-content: center;
+  padding: 0.45rem 0.75rem;
+}
+
+.is-embedded .phone-shell {
+  min-height: 100%;
 }
 

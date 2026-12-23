@@ -28,6 +28,7 @@ export default function PlayerView({
   initialPid = '',
   initialName = '',
   initialColor = '',
+  fromLobby = false,
   lang = 'en',
   onLangChange,
   onBack,
@@ -104,9 +105,14 @@ export default function PlayerView({
       playerId,
       name: cleanName,
       color: playerColor,
+      fromLobby,
       onStatusChange: (s) => setStatus(s),
       onState: (nextView) => setView(nextView),
       onReturnLobby: (msg) => {
+        if (window.location.search.includes('embed=1') || window.parent !== window) {
+          window.parent.postMessage({ type: 'HARIZ_RETURN_LOBBY' }, '*');
+          return;
+        }
         const base = msg?.lobbyUrl || LOBBY_URL;
         window.location.href = `${base}/?room=${encodeURIComponent(cleanCode)}&pid=${encodeURIComponent(
           playerId

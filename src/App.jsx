@@ -76,6 +76,7 @@ export default function App() {
         initialPid={initial.pid}
         initialName={initial.name}
         initialColor={initial.color}
+        fromLobby={initial.fromLobby}
         lang={lang}
         onLangChange={handleLangChange}
         onBack={() => {
