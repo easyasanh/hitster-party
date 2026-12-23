@@ -661,7 +661,7 @@ export default function HostView({
       return;
     }
 
-    // 7. Next Turn (from Judge phone OR Projector)
+    // 7. Next Turn (from Judge phone OR Main Screen)
     if (action === 'NEXT_TURN') {
       if (s.phase !== PHASES.REVEAL) return;
       if (!isOverride && playerId !== judge?.id) return;
@@ -1021,7 +1021,7 @@ export default function HostView({
                   ) : (
                     <>
                       <span style={{ fontSize: '0.84rem', color: '#cbd5e1' }}>
-                        Sign in with Spotify Premium to play full songs on the projector.
+                        Sign in with Spotify Premium to play full songs on the main screen.
                       </span>
                       <button
                         className="btn btn-sm"

@@ -120,7 +120,7 @@ export default function App() {
       <p className="landing-sub">
         {lang === 'fr'
           ? 'Affichez sur la télé, scannez sur vos téléphones, devinez le hit, placez-le dans le temps — et volez avec vos jetons !'
-          : 'Cast the projector, scan in on your phones, guess the hit, place it in time — and buzz in with a token to steal!'}
+          : 'Open on the main screen, scan in on your phones, guess the hit, place it in time — and buzz in with a token to steal!'}
       </p>
 
       <div className="landing-cards">
@@ -128,11 +128,11 @@ export default function App() {
           <div className="mode-icon">
             <Tv size={26} />
           </div>
-          <h2>{lang === 'fr' ? 'Animer sur la Télé' : 'Host on Projector'}</h2>
+          <h2>{lang === 'fr' ? 'Animer sur la Télé' : 'Host on Main Screen'}</h2>
           <p>
             {lang === 'fr'
               ? 'Ouvrez sur votre ordinateur connecté à la télé. Joue la musique sans spoiler et affiche chaque chronologie.'
-              : 'Open this on your laptop connected to the TV or projector. Plays spoiler-free music and displays every timeline.'}
+              : 'Open this on your laptop connected to the main screen. Plays spoiler-free music and displays every timeline.'}
           </p>
         </button>
 

@@ -255,7 +255,7 @@ export default function PlayerView({
           <strong style={{ color: '#ffb800' }}>
             {status === 'not_found'
               ? `Room "${roomCode}" not found!`
-              : 'Connecting to projector host...'}
+              : 'Connecting to main screen host...'}
           </strong>
           <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
             <button className="btn btn-sm btn-gold" onClick={() => clientRef.current?.reconnect()}>
@@ -274,7 +274,7 @@ export default function PlayerView({
           <Disc3 size={44} color="#00e5a0" style={{ margin: '0 auto' }} />
           <h2 style={{ margin: 0 }}>You're in Room {view.roomCode}!</h2>
           <p style={{ margin: 0, color: '#94a3b8' }}>
-            Waiting for the host to start the game on the projector. Keep your phone awake!
+            Waiting for the host to start the game on the main screen. Keep your phone awake!
           </p>
           <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
             {view.players.length} player{view.players.length === 1 ? '' : 's'} connected
@@ -286,7 +286,7 @@ export default function PlayerView({
       {view?.phase === PHASES.LOADING_SONG && (
         <div className="phone-card" style={{ textAlign: 'center' }}>
           <h3 style={{ margin: 0 }}>Cueing up Round {view.round}...</h3>
-          <p style={{ margin: 0, color: '#94a3b8' }}>Eyes on the projector!</p>
+          <p style={{ margin: 0, color: '#94a3b8' }}>Eyes on the main screen!</p>
         </div>
       )}
 
@@ -583,7 +583,7 @@ export default function PlayerView({
               ? 'YOU WON!'
               : `${view.players.find((p) => p.id === view.winnerId)?.name || 'Winner'} Wins!`}
           </h2>
-          <p style={{ margin: 0, color: '#94a3b8' }}>Check the projector for the full timelines!</p>
+          <p style={{ margin: 0, color: '#94a3b8' }}>Check the main screen for the full timelines!</p>
         </div>
       )}
 

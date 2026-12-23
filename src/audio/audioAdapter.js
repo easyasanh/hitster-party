@@ -272,7 +272,7 @@ export class SpotifyAudioProvider {
 
       await new Promise((resolve, reject) => {
         const player = new Spotify.Player({
-          name: 'Hitster Party Projector',
+          name: 'Hitster Party Main Screen',
           getOAuthToken: (cb) => {
             getValidSpotifyAccessToken()
               .then((t) => cb(t))
