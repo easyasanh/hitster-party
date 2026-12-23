@@ -1,4 +1,4 @@
-import { DECADES, GENRES, getFilteredDeck } from '../data/songs.js';
+import { DECADES, GENRES, getFilteredDeck, recordPlayedSong } from '../data/songs.js';
 
 export const PHASES = {
   LOBBY: 'LOBBY',
@@ -109,15 +109,22 @@ export function drawNextCard(state) {
   let usedSongIds = [...state.usedSongIds];
 
   if (deck.length === 0) {
-    // Reshuffle unused or full filtered deck
-    const fresh = getFilteredDeck(state.config.decades, state.config.genres);
-    const unused = fresh.filter((s) => !usedSongIds.includes(s.id));
-    deck = unused.length > 0 ? unused : fresh;
-    if (unused.length === 0) usedSongIds = [];
+    // First try unused songs in this game, respecting persistent cooldown order
+    let fresh = getFilteredDeck(state.config.decades, state.config.genres, usedSongIds);
+    if (fresh.length === 0) {
+      // Every song in the filter has been played this game: reset game used list,
+      // but STILL order by persistent cooldown (oldest-played first) so recent songs don't repeat!
+      usedSongIds = [];
+      fresh = getFilteredDeck(state.config.decades, state.config.genres);
+    }
+    deck = fresh;
   }
 
   const card = deck.shift();
-  if (card) usedSongIds.push(card.id);
+  if (card) {
+    usedSongIds.push(card.id);
+    recordPlayedSong(card.id);
+  }
   return { card, deck, usedSongIds };
 }
 
@@ -131,6 +138,7 @@ export function startNewGame(state) {
       if (deck.length > 0) {
         const card = deck.shift();
         usedSongIds.push(card.id);
+        recordPlayedSong(card.id);
         timeline.push(card);
       }
     }
