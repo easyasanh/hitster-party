@@ -197,7 +197,7 @@ export default function PlayerView({
             <div>
               <label className="config-label">Pick Your Color</label>
               <div className="color-swatches">
-                {AVATAR_COLORS.map((c) => (
+                {AVATAR_COLORS.slice(0, 7).map((c) => (
                   <button
                     type="button"
                     key={c}
