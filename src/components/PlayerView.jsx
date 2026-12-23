@@ -183,7 +183,7 @@ export default function PlayerView({
               <input
                 className="input-field"
                 maxLength={18}
-                placeholder="e.g. Sachimi"
+                placeholder=""
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
