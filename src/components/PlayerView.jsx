@@ -177,7 +177,6 @@ export default function PlayerView({
               <input
                 className="input-field code-input"
                 maxLength={4}
-                placeholder="ABCD"
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                 required
@@ -189,7 +188,6 @@ export default function PlayerView({
               <input
                 className="input-field"
                 maxLength={18}
-                placeholder=""
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
