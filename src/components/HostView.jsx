@@ -87,7 +87,7 @@ export default function HostView({
         ...prev,
         config: {
           ...prev.config,
-          ...(settings.winTarget ? { winTarget: Number(settings.winTarget) } : {}),
+          ...(settings.winTarget ? { cardsToWin: Number(settings.winTarget) } : {}),
           ...(settings.audioSource ? { audioSource: settings.audioSource } : {}),
         },
       }));
@@ -98,16 +98,10 @@ export default function HostView({
     audioRef.current?.stop();
     const current = stateRef.current;
     await clearLobbyLaunch(current.roomCode);
-    for (const p of current.players) {
-      netRef.current?.sendToPlayer(p.id, {
-        type: 'RETURN_LOBBY',
-        lobbyUrl: LOBBY_URL,
-        roomCode: current.roomCode,
-      });
-    }
+    await netRef.current?.returnAllToLobby(current.players.map((p) => p.id));
     setTimeout(() => {
       window.location.href = `${LOBBY_URL}/?host=1&room=${encodeURIComponent(current.roomCode)}&lang=${encodeURIComponent(lang)}`;
-    }, 300);
+    }, 400);
   };
 
   // Broadcast tailored state to every connected player whenever game state changes

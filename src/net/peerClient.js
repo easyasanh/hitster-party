@@ -43,11 +43,23 @@ export function generatePlayerId() {
 }
 
 export class ClientNetwork {
-  constructor({ roomCode, playerId, name, color, onStatusChange, onState, onKicked, onReturnLobby }) {
+  constructor({
+    roomCode,
+    playerId,
+    name,
+    color,
+    fromLobby = false,
+    onStatusChange,
+    onState,
+    onKicked,
+    onReturnLobby,
+  }) {
     this.roomCode = roomCode.toUpperCase().trim();
+    this.roomPath = `rooms/${this.roomCode}`;
     this.playerId = playerId;
     this.name = name;
     this.color = color;
+    this.fromLobby = Boolean(fromLobby);
     this.onStatusChange = onStatusChange;
     this.onState = onState;
     this.onKicked = onKicked;
@@ -55,6 +67,7 @@ export class ClientNetwork {
 
     this.destroyed = false;
     this.unsubs = [];
+    this.lastMetaCreatedAt = null;
 
     this._handleVisibility = () => {
       if (document.visibilityState === 'visible' && !this.destroyed) {
@@ -68,17 +81,32 @@ export class ClientNetwork {
     this._connect();
   }
 
+  async _waitForRoomMeta() {
+    const metaRef = ref(db, `${this.roomPath}/meta`);
+    // When moving from party-lobby, phones often arrive before the host finishes redirecting.
+    // Retry patiently so nobody gets stranded with "Room not found"!
+    const maxAttempts = this.fromLobby ? 24 : 12;
+    for (let i = 0; i < maxAttempts; i++) {
+      if (this.destroyed) return false;
+      const snap = await get(metaRef);
+      if (snap.exists()) return true;
+      if (i < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 750));
+      }
+    }
+    return false;
+  }
+
   async _connect() {
     if (this.destroyed) return;
     this._cleanupSubs();
     this.onStatusChange?.('connecting');
 
     try {
-      const metaRef = ref(db, `rooms/${this.roomCode}/meta`);
-      const snap = await get(metaRef);
+      const exists = await this._waitForRoomMeta();
       if (this.destroyed) return;
 
-      if (!snap.exists()) {
+      if (!exists) {
         this.onStatusChange?.('not_found');
         return;
       }
@@ -97,8 +125,20 @@ export class ClientNetwork {
       });
       this.unsubs.push(unsubConn);
 
+      // Watch meta.createdAt so if the host finishes initializing right after us, we auto-rejoin!
+      const metaRef = ref(db, `${this.roomPath}/meta`);
+      const unsubMeta = onValue(metaRef, (mSnap) => {
+        if (this.destroyed) return;
+        const meta = mSnap.val();
+        if (meta?.createdAt && meta.createdAt !== this.lastMetaCreatedAt) {
+          this.lastMetaCreatedAt = meta.createdAt;
+          this._announcePresence();
+        }
+      });
+      this.unsubs.push(unsubMeta);
+
       // Listen to this player's personalized spoiler-free view
-      const viewRef = ref(db, `rooms/${this.roomCode}/views/${this.playerId}`);
+      const viewRef = ref(db, `${this.roomPath}/views/${this.playerId}`);
       const unsubView = onValue(viewRef, (vSnap) => {
         if (this.destroyed) return;
         const msg = vSnap.val();
@@ -117,13 +157,7 @@ export class ClientNetwork {
       this.unsubs.push(unsubView);
 
       // Send initial JOIN
-      this._sendToInbox({
-        type: 'JOIN',
-        playerId: this.playerId,
-        name: this.name,
-        color: this.color,
-        ts: Date.now(),
-      });
+      this._announcePresence();
     } catch {
       if (!this.destroyed) this.onStatusChange?.('reconnecting');
     }
@@ -131,10 +165,9 @@ export class ClientNetwork {
 
   _announcePresence() {
     if (this.destroyed) return;
-    const presenceRef = ref(db, `rooms/${this.roomCode}/presence/${this.playerId}`);
+    const presenceRef = ref(db, `${this.roomPath}/presence/${this.playerId}`);
     onDisconnect(presenceRef).set(false).catch(() => {});
     set(presenceRef, true).catch(() => {});
-    // Re-send JOIN on wake/reconnect so host refreshes our connected badge & state
     this._sendToInbox({
       type: 'JOIN',
       playerId: this.playerId,
@@ -146,7 +179,7 @@ export class ClientNetwork {
 
   _sendToInbox(payload) {
     if (this.destroyed) return false;
-    const inboxRef = ref(db, `rooms/${this.roomCode}/inbox`);
+    const inboxRef = ref(db, `${this.roomPath}/inbox`);
     push(inboxRef, sanitizeForRtdb(payload)).catch(() => {});
     return true;
   }
@@ -182,7 +215,7 @@ export class ClientNetwork {
     this._cleanupSubs();
     window.removeEventListener('visibilitychange', this._handleVisibility);
     window.removeEventListener('online', this._handleVisibility);
-    const presenceRef = ref(db, `rooms/${this.roomCode}/presence/${this.playerId}`);
+    const presenceRef = ref(db, `${this.roomPath}/presence/${this.playerId}`);
     set(presenceRef, false).catch(() => {});
   }
 }

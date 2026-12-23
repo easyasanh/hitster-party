@@ -1,5 +1,6 @@
 import {
   ref,
+  get,
   set,
   remove,
   onChildAdded,
@@ -7,6 +8,8 @@ import {
   onDisconnect,
 } from 'firebase/database';
 import { db, sanitizeForRtdb } from './firebaseConfig';
+
+export const LOBBY_URL = 'https://hariz.co.uk';
 
 export function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -17,9 +20,27 @@ export function generateRoomCode() {
   return code;
 }
 
+export async function readLobbyLaunch(roomCode) {
+  try {
+    const snap = await get(ref(db, `lobby/${roomCode.toUpperCase()}/launch`));
+    return snap.exists() ? snap.val() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearLobbyLaunch(roomCode) {
+  try {
+    await remove(ref(db, `lobby/${roomCode.toUpperCase()}/launch`));
+  } catch {
+    // Ignore
+  }
+}
+
 export class HostNetwork {
   constructor({ roomCode, onReady, onError, onPlayerMessage, onPlayerDisconnect }) {
     this.roomCode = roomCode.toUpperCase();
+    this.roomPath = `rooms/${this.roomCode}`;
     this.onReady = onReady;
     this.onError = onError;
     this.onPlayerMessage = onPlayerMessage;
@@ -34,18 +55,20 @@ export class HostNetwork {
 
   async _init() {
     try {
-      const roomRef = ref(db, `rooms/${this.roomCode}`);
-      const metaRef = ref(db, `rooms/${this.roomCode}/meta`);
-      const inboxRef = ref(db, `rooms/${this.roomCode}/inbox`);
-      const presenceRef = ref(db, `rooms/${this.roomCode}/presence`);
+      const metaRef = ref(db, `${this.roomPath}/meta`);
+      const viewsRef = ref(db, `${this.roomPath}/views`);
+      const inboxRef = ref(db, `${this.roomPath}/inbox`);
+      const presenceRef = ref(db, `${this.roomPath}/presence`);
 
-      // Initialize clean room node
-      await set(roomRef, {
-        meta: {
-          roomCode: this.roomCode,
-          hostOnline: true,
-          createdAt: Date.now(),
-        },
+      // Clear stale views without wiping inbox (so phones that arrived early aren't dropped!)
+      await remove(viewsRef).catch(() => {});
+
+      // Write fresh meta (createdAt change also prompts waiting clients to re-send JOIN)
+      await set(metaRef, {
+        roomCode: this.roomCode,
+        game: 'hitster',
+        hostOnline: true,
+        createdAt: Date.now(),
       });
 
       onDisconnect(metaRef).update({ hostOnline: false }).catch(() => {});
@@ -59,7 +82,6 @@ export class HostNetwork {
         (snap) => {
           if (this.destroyed) return;
           const msg = snap.val();
-          // Clean up processed message immediately
           remove(snap.ref).catch(() => {});
           if (!msg || typeof msg !== 'object') return;
           if (msg.playerId) {
@@ -94,13 +116,30 @@ export class HostNetwork {
 
   sendToPlayer(playerId, payload) {
     if (this.destroyed || !playerId) return;
-    const viewRef = ref(db, `rooms/${this.roomCode}/views/${playerId}`);
+    const viewRef = ref(db, `${this.roomPath}/views/${playerId}`);
     set(viewRef, sanitizeForRtdb(payload)).catch(() => {});
+  }
+
+  async returnAllToLobby(playerIds) {
+    await clearLobbyLaunch(this.roomCode);
+    const promises = (playerIds || []).map((pid) => {
+      const viewRef = ref(db, `${this.roomPath}/views/${pid}`);
+      return set(
+        viewRef,
+        sanitizeForRtdb({
+          type: 'RETURN_LOBBY',
+          lobbyUrl: LOBBY_URL,
+          roomCode: this.roomCode,
+          ts: Date.now(),
+        })
+      ).catch(() => {});
+    });
+    await Promise.all(promises);
   }
 
   kickPlayer(playerId) {
     if (!playerId) return;
-    const viewRef = ref(db, `rooms/${this.roomCode}/views/${playerId}`);
+    const viewRef = ref(db, `${this.roomPath}/views/${playerId}`);
     set(viewRef, { type: 'KICKED', ts: Date.now() }).catch(() => {});
     this.knownOnline.delete(playerId);
   }
@@ -115,7 +154,7 @@ export class HostNetwork {
       }
     }
     this.unsubs = [];
-    const metaRef = ref(db, `rooms/${this.roomCode}/meta`);
-    set(metaRef, { roomCode: this.roomCode, hostOnline: false }).catch(() => {});
+    const metaRef = ref(db, `${this.roomPath}/meta`);
+    set(metaRef, { roomCode: this.roomCode, game: 'hitster', hostOnline: false }).catch(() => {});
   }
 }
