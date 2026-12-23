@@ -87,6 +87,7 @@ export default function HostView({
         ...prev,
         config: {
           ...prev.config,
+          ...(settings.gameMode ? { gameMode: settings.gameMode } : {}),
           ...(settings.winTarget ? { cardsToWin: Number(settings.winTarget) } : {}),
           ...(settings.audioSource ? { audioSource: settings.audioSource } : {}),
         },
@@ -955,14 +956,14 @@ export default function HostView({
                   className={`seg-btn ${state.config.gameMode === 'custom' ? 'active' : ''}`}
                   onClick={() => updateConfig({ gameMode: 'custom' })}
                 >
-                  <strong>Song / Artist First</strong>
-                  <small>Guess song/artist → place → steal</small>
+                  <strong>Andia</strong>
+                  <small>Guess song/artist → place → buzz-in steal</small>
                 </button>
                 <button
                   className={`seg-btn ${state.config.gameMode === 'traditional' ? 'active' : ''}`}
                   onClick={() => updateConfig({ gameMode: 'traditional' })}
                 >
-                  <strong>Traditional Hitster</strong>
+                  <strong>Classic</strong>
                   <small>Place year first → challenge → +token for song+artist</small>
                 </button>
               </div>
