@@ -59,6 +59,10 @@ export default function App() {
         onLangChange={handleLangChange}
         onBack={() => {
           setSpotifyAuthMessage(null);
+          if (window.self !== window.top) {
+            window.parent.postMessage({ type: 'HARIZ_RETURN_LOBBY' }, '*');
+            return;
+          }
           if (initial.fromLobby) {
             window.location.href = `${LOBBY_URL}/?host=1&room=${encodeURIComponent(initial.room)}&lang=${lang}`;
             return;

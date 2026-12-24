@@ -100,6 +100,10 @@ export default function HostView({
     const current = stateRef.current;
     await clearLobbyLaunch(current.roomCode);
     await netRef.current?.returnAllToLobby(current.players.map((p) => p.id));
+    if (window.self !== window.top) {
+      window.parent.postMessage({ type: 'HARIZ_RETURN_LOBBY' }, '*');
+      return;
+    }
     setTimeout(() => {
       window.location.href = `${LOBBY_URL}/?host=1&room=${encodeURIComponent(current.roomCode)}&lang=${encodeURIComponent(lang)}`;
     }, 400);
