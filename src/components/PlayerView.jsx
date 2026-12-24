@@ -195,7 +195,7 @@ export default function PlayerView({
             </div>
 
             <div>
-              <label className="config-label">Pick Your Color</label>
+              <label className="config-label">Pick Your Colour</label>
               <div className="color-swatches">
                 {AVATAR_COLORS.slice(0, 7).map((c) => (
                   <button

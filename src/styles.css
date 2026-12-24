@@ -1049,6 +1049,14 @@ html, body, #root {
   display: none !important;
 }
 
+.is-embedded .host-topbar {
+  justify-content: flex-end;
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  margin-bottom: 0.5rem !important;
+}
+
 .is-embedded .phone-header {
   justify-content: center;
   padding: 0.45rem 0.75rem;
