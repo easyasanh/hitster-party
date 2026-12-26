@@ -1379,9 +1379,18 @@ export default function HostView({
             </div>
           </div>
 
-          {/* All Players' Chronological Timelines */}
+          {/* All Players' Chronological Timelines (Stealer & Active Player pinned to top) */}
           <div className="timelines-list">
-            {state.players.map((p) => {
+            {[...state.players]
+              .sort((a, b) => {
+                const rank = (pl) => {
+                  if (stealerPlayer?.id && pl.id === stealerPlayer.id) return 0;
+                  if (activePlayer?.id && pl.id === activePlayer.id) return 1;
+                  return 2;
+                };
+                return rank(a) - rank(b);
+              })
+              .map((p) => {
               const isAct = p.id === activePlayer?.id;
               const isJdg = p.id === judgePlayer?.id;
               const isStl = p.id === stealerPlayer?.id;
