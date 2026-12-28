@@ -17,13 +17,16 @@ import {
   Trash2,
   FastForward,
   Music2,
+  SkipForward,
 } from 'lucide-react';
 import { DECADES, GENRES } from '../data/songs';
 import { createAudioProvider } from '../audio/audioAdapter';
 import {
+  SPOTIFY_TOKENS_KEY,
   isSpotifyConnected,
   startSpotifyLogin,
   disconnectSpotify,
+  saveSpotifyTokensPayload,
 } from '../audio/spotifyAuth';
 import { sfx } from '../audio/sfx';
 import { HostNetwork, generateRoomCode } from '../net/peerHost';
@@ -43,15 +46,21 @@ import {
   canAnyoneSteal,
   buildClientView,
 } from '../game/engine';
+import { getT, resolveOutcome } from '../i18n';
 
 export default function HostView({
   initialRoomCode = '',
   initialAudioSource = 'itunes',
   spotifyNotice = null,
+  isEmbedded = false,
   lang = 'en',
   onLangChange,
   onBack,
 }) {
+  const embedded =
+    isEmbedded ||
+    (typeof window !== 'undefined' && window.location.search.includes('embed=1'));
+
   const [state, setState] = useState(() => {
     const base = createInitialGameState((initialRoomCode || generateRoomCode()).toUpperCase());
     return {
@@ -62,23 +71,71 @@ export default function HostView({
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
   const [qrUrl, setQrUrl] = useState('');
   const [peerStatus, setPeerStatus] = useState('connecting');
   const [showOverride, setShowOverride] = useState(false);
   const [stealRemainingMs, setStealRemainingMs] = useState(0);
   const [spotifyConnected, setSpotifyConnected] = useState(() => isSpotifyConnected());
+  const [localSpotifyNotice, setLocalSpotifyNotice] = useState(spotifyNotice);
 
   const netRef = useRef(null);
   const audioRef = useRef(null);
   const stealTimerRef = useRef(null);
   const loadingTokenRef = useRef(0);
+  const matchSeqRef = useRef(0);
+  const awardedMatchRef = useRef(null);
+
+  const t = getT(lang);
+
+  useEffect(() => {
+    if (spotifyNotice) setLocalSpotifyNotice(spotifyNotice);
+  }, [spotifyNotice]);
+
+  // Listen for Spotify OAuth popup completion via postMessage or localStorage sync
+  useEffect(() => {
+    const onMessage = (e) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type !== 'HITSTER_SPOTIFY_AUTH') return;
+      if (e.data.ok) {
+        if (e.data.tokens) saveSpotifyTokensPayload(e.data.tokens);
+        setSpotifyConnected(true);
+        setLocalSpotifyNotice(getT(langRef.current).spotifyConnectedNotice);
+        setState((prev) => ({
+          ...prev,
+          config: { ...prev.config, audioSource: 'spotify' },
+        }));
+      } else if (e.data.error) {
+        setLocalSpotifyNotice(e.data.error);
+      }
+    };
+
+    const onStorage = (e) => {
+      if (e.key === SPOTIFY_TOKENS_KEY) {
+        const connected = isSpotifyConnected();
+        setSpotifyConnected(connected);
+        if (connected) {
+          setLocalSpotifyNotice(getT(langRef.current).spotifyConnectedNotice);
+        }
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const joinLink =
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`
       : '';
 
-  // Load settings passed from hariz.co.uk Party Lobby if present
+  // Load settings passed from Boardroom Arcade Lobby if present
   useEffect(() => {
     if (!initialRoomCode) return;
     loadLobbyLaunchSettings(initialRoomCode).then((settings) => {
@@ -94,6 +151,34 @@ export default function HostView({
       }));
     });
   }, [initialRoomCode]);
+
+  // Trophy Board Wiring: post HARIZ_AWARD_POINTS exactly once per completed match
+  useEffect(() => {
+    if (state.phase !== PHASES.GAME_OVER || state.players.length === 0) return;
+    const matchId = `hitster-${state.roomCode}-${matchSeqRef.current || 1}`;
+    if (awardedMatchRef.current === matchId) return;
+    awardedMatchRef.current = matchId;
+
+    const ranked = [...state.players].sort((a, b) => {
+      if (a.id === state.winnerId) return -1;
+      if (b.id === state.winnerId) return 1;
+      return b.timeline.length - a.timeline.length || b.tokens - a.tokens;
+    });
+
+    const trophyScale = [3, 2, 1];
+    const entries = ranked
+      .map((p, idx) => ({
+        name: p.name,
+        color: p.color,
+        points: trophyScale[idx] || 0,
+        win: p.id === state.winnerId || idx === 0,
+      }))
+      .filter((e) => e.points > 0);
+
+    if (typeof window !== 'undefined' && window.self !== window.top && entries.length > 0) {
+      window.parent.postMessage({ type: 'HARIZ_AWARD_POINTS', matchId, entries }, '*');
+    }
+  }, [state.phase, state.roomCode, state.players, state.winnerId]);
 
   const handleReturnToPartyHub = async () => {
     audioRef.current?.stop();
@@ -126,19 +211,19 @@ export default function HostView({
     sfx.setEnabled(state.config.sfxEnabled);
   }, [state.config.sfxEnabled]);
 
-  // Generate QR code
+  // Generate QR code (only when standalone, not embedded)
   useEffect(() => {
-    if (!joinLink) return;
+    if (!joinLink || embedded) return;
     QRCode.toDataURL(joinLink, {
       width: 240,
       margin: 1,
-      color: { dark: '#090a14', light: '#ffffff' },
+      color: { dark: '#111312', light: '#f4ebd9' },
     })
       .then(setQrUrl)
       .catch(() => {});
-  }, [joinLink]);
+  }, [joinLink, embedded]);
 
-  // Initialize Audio Provider whenever audioSource changes
+  // Initialise Audio Provider whenever audioSource changes
   useEffect(() => {
     const provider = createAudioProvider(state.config.audioSource);
     provider.setListeners({
@@ -159,7 +244,7 @@ export default function HostView({
     return () => provider.destroy();
   }, [state.config.audioSource]);
 
-  // Load a playable song whenever we enter LOADING_SONG
+  // Load a playable song whenever we enter LOADING_SONG or loadNonce increments
   useEffect(() => {
     if (state.phase !== PHASES.LOADING_SONG) return;
     const token = ++loadingTokenRef.current;
@@ -210,18 +295,20 @@ export default function HostView({
       if (loadingTokenRef.current !== token) return;
       setState((prev) => ({
         ...prev,
+        deck: current.deck,
+        usedSongIds: current.usedSongIds,
         audioState: {
           isPlaying: false,
           ended: false,
           progress: 0,
           loading: false,
-          error: 'Could not load audio preview. Check internet connection and try Skip.',
+          error: 'audioLoadError',
         },
       }));
     };
 
     loadPlayableSong();
-  }, [state.phase, state.round]);
+  }, [state.phase, state.round, state.loadNonce]);
 
   // Steal Window Countdown Timer
   useEffect(() => {
@@ -252,17 +339,19 @@ export default function HostView({
           if (prev.stealReason === 'TRADITIONAL_CHALLENGE') {
             return resolveTraditionalTurn(prev, null);
           }
+          const detailKey =
+            prev.stealReason === 'ORDER_WRONG' ? 'noStealOrderDetail' : 'noStealSongDetail';
+          const outT = getT(langRef.current).outcomes;
           return {
             ...prev,
             phase: PHASES.REVEAL,
             stealEndsAt: null,
             lastOutcome: {
               type: 'discarded',
-              message: 'No one stole it. Card discarded!',
-              detail:
-                prev.stealReason === 'ORDER_WRONG'
-                  ? 'Active player missed the timeline order, and nobody buzzed in.'
-                  : 'Song was missed and nobody buzzed in.',
+              msgKey: 'noStealMsg',
+              detailKey,
+              message: outT.noStealMsg,
+              detail: outT[detailKey],
             },
           };
         });
@@ -276,18 +365,21 @@ export default function HostView({
     };
   }, [state.phase, state.stealEndsAt]);
 
-  // Resolve Traditional Hitster turn (after challenge window expires or challenger places)
+  // Resolve Classic Hitster turn (after challenge window expires or challenger places)
   const resolveTraditionalTurn = (prev, challengerSlot) => {
     audioRef.current?.stop();
     const active = getActivePlayer(prev);
     const stealer = getStealerPlayer(prev);
     const activeOk = isValidPlacement(active.timeline, prev.activeLockedSlot, prev.currentCard.year);
+    const outT = getT(langRef.current).outcomes;
 
     if (activeOk) {
       const newTimeline = insertCardIntoTimeline(active.timeline, prev.currentCard, prev.activeLockedSlot);
       const won = newTimeline.length >= prev.config.cardsToWin;
       if (won) sfx.playWin();
       else sfx.playCorrect();
+      const params = { active: active.name, stealer: stealer?.name || '', year: prev.currentCard.year };
+      const detailKey = stealer ? 'tradCorrectFailChallenge' : 'tradCorrectFit';
       return {
         ...prev,
         players: prev.players.map((p) => (p.id === active.id ? { ...p, timeline: newTimeline } : p)),
@@ -297,17 +389,19 @@ export default function HostView({
         stealEndsAt: null,
         lastOutcome: {
           type: 'correct',
-          message: `${active.name} nailed the year placement!`,
-          detail: stealer
-            ? `${stealer.name}'s challenge failed (token spent).`
-            : `${prev.currentCard.year} fits right into their timeline.`,
+          msgKey: 'tradCorrectMsg',
+          detailKey,
+          params,
+          message: outT.tradCorrectMsg(params),
+          detail: outT[detailKey](params),
         },
       };
     }
 
-    // Active player was wrong — check if challenger succeeded
+    // Active player was wrong: check if challenger succeeded
     if (stealer && typeof challengerSlot === 'number') {
       const stealOk = isValidPlacement(stealer.timeline, challengerSlot, prev.currentCard.year);
+      const params = { active: active.name, stealer: stealer.name, year: prev.currentCard.year };
       if (stealOk) {
         const newTimeline = insertCardIntoTimeline(stealer.timeline, prev.currentCard, challengerSlot);
         const won = newTimeline.length >= prev.config.cardsToWin;
@@ -322,8 +416,11 @@ export default function HostView({
           stealEndsAt: null,
           lastOutcome: {
             type: 'stolen',
-            message: `⚡ ${stealer.name} CHALLENGED & STOLE IT!`,
-            detail: `${active.name} missed the order, and ${stealer.name} placed ${prev.currentCard.year} correctly.`,
+            msgKey: 'tradStolenMsg',
+            detailKey: 'tradStolenDetail',
+            params,
+            message: outT.tradStolenMsg(params),
+            detail: outT.tradStolenDetail(params),
           },
         };
       }
@@ -335,13 +432,17 @@ export default function HostView({
         stealEndsAt: null,
         lastOutcome: {
           type: 'wrong',
-          message: `Both ${active.name} and ${stealer.name} missed!`,
-          detail: 'Challenger spent 1 token. Card discarded.',
+          msgKey: 'tradBothMissedMsg',
+          detailKey: 'tradBothMissedDetail',
+          params,
+          message: outT.tradBothMissedMsg(params),
+          detail: outT.tradBothMissedDetail,
         },
       };
     }
 
     sfx.playWrong();
+    const params = { active: active.name };
     return {
       ...prev,
       phase: PHASES.REVEAL,
@@ -349,8 +450,11 @@ export default function HostView({
       stealEndsAt: null,
       lastOutcome: {
         type: 'wrong',
-        message: `${active.name} missed the timeline order!`,
-        detail: 'No challenger stepped in. Card discarded.',
+        msgKey: 'tradMissedMsg',
+        detailKey: 'tradMissedDetail',
+        params,
+        message: outT.tradMissedMsg(params),
+        detail: outT.tradMissedDetail,
       },
     };
   };
@@ -361,18 +465,20 @@ export default function HostView({
     const active = getActivePlayer(s);
     const judge = getJudgePlayer(s);
     const stealer = getStealerPlayer(s);
+    const outT = getT(langRef.current).outcomes;
 
-    // 1. Active player spends 1 token to Skip / Redraw Song
+    // 1. Skip / Redraw Song (active player spends 1 token, or host free redraw including during LOADING_SONG)
     if (action === 'SKIP_SONG') {
       const canSkipPhase =
         s.phase === PHASES.LISTENING ||
-        (s.config.gameMode === 'traditional' && s.phase === PHASES.PLACING);
+        (s.config.gameMode === 'traditional' && s.phase === PHASES.PLACING) ||
+        (isOverride && (s.phase === PHASES.LOADING_SONG || s.phase === PHASES.PLACING));
       if (!canSkipPhase) return;
       if (!isOverride && playerId !== active?.id) return;
       if (!isOverride && (!active || active.tokens < 1)) return;
 
       audioRef.current?.stop();
-      sfx.playStealBuzz();
+      if (!isOverride) sfx.playStealBuzz();
       setState((prev) => {
         const nextPlayers = prev.players.map((p) =>
           p.id === active?.id && !isOverride ? { ...p, tokens: Math.max(0, p.tokens - 1) } : p
@@ -381,17 +487,18 @@ export default function HostView({
           ...prev,
           players: nextPlayers,
           phase: PHASES.LOADING_SONG,
-          round: prev.round,
+          loadNonce: (prev.loadNonce || 0) + 1,
           currentCard: null,
           previewSlot: null,
           activeLockedSlot: null,
           bonusAwardedThisTurn: false,
+          audioState: { isPlaying: false, ended: false, progress: 0, loading: true, error: null },
         };
       });
       return;
     }
 
-    // 1b. Traditional Mode: Judge awards bonus token for naming Song + Artist
+    // 1b. Classic Mode: Judge awards bonus token for naming Song + Artist
     if (action === 'AWARD_BONUS_TOKEN') {
       if (s.config.gameMode !== 'traditional') return;
       if (!isOverride && playerId !== judge?.id) return;
@@ -411,7 +518,7 @@ export default function HostView({
       return;
     }
 
-    // 1c. Traditional Mode: Skip remaining challenge countdown & reveal immediately
+    // 1c. Classic Mode: Skip remaining challenge countdown & reveal immediately
     if (action === 'SKIP_CHALLENGE_WINDOW') {
       if (s.phase !== PHASES.STEAL_WINDOW || s.stealReason !== 'TRADITIONAL_CHALLENGE') return;
       if (!isOverride && playerId !== judge?.id) return;
@@ -436,23 +543,29 @@ export default function HostView({
           }));
         } else {
           audioRef.current?.stop();
-          setState((prev) => ({
-            ...prev,
-            phase: PHASES.REVEAL,
-            lastOutcome: {
-              type: 'wrong',
-              message: `${active?.name} missed it!`,
-              detail:
-                prev.players.length < 3
-                  ? 'Stealing is disabled in 2-player mode.'
-                  : 'No other players had tokens to steal.',
-            },
-          }));
+          const params = { active: active?.name || '' };
+          setState((prev) => {
+            const detailKey =
+              prev.players.length < 3 ? 'twoPlayerNoStealDetail' : 'noTokensToStealDetail';
+            return {
+              ...prev,
+              phase: PHASES.REVEAL,
+              lastOutcome: {
+                type: 'wrong',
+                msgKey: 'songMissedMsg',
+                detailKey,
+                params,
+                message: outT.songMissedMsg(params),
+                detail: outT[detailKey],
+              },
+            };
+          });
         }
       } else {
         const earnedToken = decision === 'token';
         if (earnedToken) sfx.playToken();
         else sfx.playCorrect();
+        const params = { active: active?.name || '' };
 
         setState((prev) => {
           const players = prev.players.map((p) => {
@@ -468,7 +581,12 @@ export default function HostView({
             phase: PHASES.PLACING,
             previewSlot: null,
             lastOutcome: earnedToken
-              ? { type: 'bonus', message: `${active?.name} earned a Bonus Token!` }
+              ? {
+                  type: 'bonus',
+                  msgKey: 'bonusEarnedMsg',
+                  params,
+                  message: outT.bonusEarnedMsg(params),
+                }
               : null,
           };
         });
@@ -492,7 +610,6 @@ export default function HostView({
       if (typeof slotIndex !== 'number') return;
 
       if (s.phase === PHASES.PLACING && (isOverride || playerId === active?.id)) {
-        // Traditional Hitster: lock in placement, then open Challenge/Steal window BEFORE revealing!
         if (s.config.gameMode === 'traditional') {
           if (canAnyoneSteal(s)) {
             sfx.playTick();
@@ -517,6 +634,7 @@ export default function HostView({
           const won = newTimeline.length >= s.config.cardsToWin;
           if (won) sfx.playWin();
           else sfx.playCorrect();
+          const params = { active: active.name, year: s.currentCard.year };
 
           setState((prev) => ({
             ...prev,
@@ -528,13 +646,15 @@ export default function HostView({
             previewSlot: null,
             lastOutcome: {
               type: 'correct',
-              message: `${active.name} nailed the timeline!`,
-              detail: `${s.currentCard.year} fits right into their collection.`,
+              msgKey: 'andiaCorrectMsg',
+              detailKey: 'andiaCorrectDetail',
+              params,
+              message: outT.andiaCorrectMsg(params),
+              detail: outT.andiaCorrectDetail(params),
             },
           }));
         } else {
           sfx.playWrong();
-          // Wrong timeline spot! Keep exact year HIDDEN if someone can steal!
           if (canAnyoneSteal(s)) {
             setState((prev) => ({
               ...prev,
@@ -545,14 +665,18 @@ export default function HostView({
             }));
           } else {
             audioRef.current?.stop();
+            const params = { active: active.name };
             setState((prev) => ({
               ...prev,
               phase: PHASES.REVEAL,
               previewSlot: null,
               lastOutcome: {
                 type: 'wrong',
-                message: `Wrong timeline spot for ${active.name}!`,
-                detail: 'Card discarded. No one available to steal.',
+                msgKey: 'andiaWrongSpotMsg',
+                detailKey: 'andiaWrongSpotDetail',
+                params,
+                message: outT.andiaWrongSpotMsg(params),
+                detail: outT.andiaWrongSpotDetail,
               },
             }));
           }
@@ -567,6 +691,7 @@ export default function HostView({
         }
         audioRef.current?.stop();
         const ok = isValidPlacement(stealer.timeline, slotIndex, s.currentCard.year);
+        const params = { stealer: stealer.name, year: s.currentCard.year };
         if (ok) {
           const newTimeline = insertCardIntoTimeline(stealer.timeline, s.currentCard, slotIndex);
           const won = newTimeline.length >= s.config.cardsToWin;
@@ -583,8 +708,11 @@ export default function HostView({
             previewSlot: null,
             lastOutcome: {
               type: 'stolen',
-              message: `⚡ ${stealer.name} STOLE THE CARD!`,
-              detail: `Placed ${s.currentCard.year} in the exact right spot.`,
+              msgKey: 'andiaStolenMsg',
+              detailKey: 'andiaStolenDetail',
+              params,
+              message: outT.andiaStolenMsg(params),
+              detail: outT.andiaStolenDetail(params),
             },
           }));
         } else {
@@ -595,8 +723,11 @@ export default function HostView({
             previewSlot: null,
             lastOutcome: {
               type: 'wrong',
-              message: `${stealer.name}'s steal missed the timeline!`,
-              detail: 'Token spent. Card discarded.',
+              msgKey: 'stealMissedTimelineMsg',
+              detailKey: 'tokenSpentDiscarded',
+              params,
+              message: outT.stealMissedTimelineMsg(params),
+              detail: outT.tokenSpentDiscarded,
             },
           }));
         }
@@ -613,13 +744,10 @@ export default function HostView({
 
       sfx.playStealBuzz();
       setState((prev) => {
-        if (prev.phase !== PHASES.STEAL_WINDOW) return prev; // strict first-to-buzz lock
+        if (prev.phase !== PHASES.STEAL_WINDOW) return prev;
         const nextPlayers = prev.players.map((p) =>
           p.id === challenger.id ? { ...p, tokens: Math.max(0, p.tokens - 1) } : p
         );
-        // Two-path stealing:
-        // If active player missed SONG/ARTIST -> stealer must guess song/artist first (STEAL_JUDGING).
-        // If active player only missed ORDER -> stealer skips straight to timeline placement (STEAL_PLACING).
         const nextPhase =
           prev.stealReason === 'ORDER_WRONG' || prev.stealReason === 'TRADITIONAL_CHALLENGE'
             ? PHASES.STEAL_PLACING
@@ -652,13 +780,17 @@ export default function HostView({
       } else {
         audioRef.current?.stop();
         sfx.playWrong();
+        const params = { stealer: stealer?.name || '' };
         setState((prev) => ({
           ...prev,
           phase: PHASES.REVEAL,
           lastOutcome: {
             type: 'wrong',
-            message: `${stealer?.name}'s steal guess was wrong!`,
-            detail: 'Token spent. Card discarded.',
+            msgKey: 'stealGuessWrongMsg',
+            detailKey: 'tokenSpentDiscarded',
+            params,
+            message: outT.stealGuessWrongMsg(params),
+            detail: outT.tokenSpentDiscarded,
           },
         }));
       }
@@ -674,7 +806,7 @@ export default function HostView({
     }
   };
 
-  // Initialize PeerJS Host Network
+  // Initialise Host Network
   useEffect(() => {
     const net = new HostNetwork({
       roomCode: state.roomCode,
@@ -685,7 +817,6 @@ export default function HostView({
           setState((prev) => {
             const existing = prev.players.find((p) => p.id === msg.playerId);
             if (existing) {
-              // Seamless reconnect!
               return {
                 ...prev,
                 players: prev.players.map((p) =>
@@ -696,17 +827,34 @@ export default function HostView({
               };
             }
             if (prev.phase !== PHASES.LOBBY) {
-              // Late joiner during game: add with starting setup so they can play!
+              // Late joiner during active game: deal startingCards so they start on fair footing!
+              let currentDeckState = prev;
+              const starterTimeline = [];
+              for (let i = 0; i < prev.config.startingCards; i++) {
+                const drawn = drawNextCard(currentDeckState);
+                if (drawn.card) {
+                  starterTimeline.push(drawn.card);
+                  currentDeckState = {
+                    ...currentDeckState,
+                    deck: drawn.deck,
+                    usedSongIds: drawn.usedSongIds,
+                  };
+                }
+              }
+              starterTimeline.sort((a, b) => a.year - b.year);
+
               return {
                 ...prev,
+                deck: currentDeckState.deck,
+                usedSongIds: currentDeckState.usedSongIds,
                 players: [
                   ...prev.players,
                   {
                     id: msg.playerId,
                     name: msg.name || `Player ${prev.players.length + 1}`,
                     color: msg.color || AVATAR_COLORS[prev.players.length % AVATAR_COLORS.length],
-                    tokens: prev.config.startingTokens,
-                    timeline: [],
+                    tokens: Math.min(prev.config.startingTokens, prev.config.maxTokens),
+                    timeline: starterTimeline,
                     connected: true,
                   },
                 ],
@@ -720,7 +868,7 @@ export default function HostView({
                   id: msg.playerId,
                   name: msg.name || `Player ${prev.players.length + 1}`,
                   color: msg.color || AVATAR_COLORS[prev.players.length % AVATAR_COLORS.length],
-                  tokens: prev.config.startingTokens,
+                  tokens: Math.min(prev.config.startingTokens, prev.config.maxTokens),
                   timeline: [],
                   connected: true,
                 },
@@ -745,19 +893,29 @@ export default function HostView({
     return () => net.destroy();
   }, [state.roomCode]);
 
-  // Config Helpers
+  // Config Helpers (strictly enforcing startingTokens <= maxTokens)
   const updateConfig = (patch) => {
-    setState((prev) => ({
-      ...prev,
-      config: { ...prev.config, ...patch },
-    }));
+    setState((prev) => {
+      const next = { ...prev.config, ...patch };
+      if (next.startingTokens > next.maxTokens) {
+        if ('maxTokens' in patch) {
+          next.startingTokens = next.maxTokens;
+        } else {
+          next.startingTokens = next.maxTokens;
+        }
+      }
+      return {
+        ...prev,
+        config: next,
+      };
+    });
   };
 
   const toggleFilter = (key, val) => {
     setState((prev) => {
       const list = prev.config[key];
       const exists = list.includes(val);
-      if (exists && list.length === 1) return prev; // keep at least 1 selected
+      if (exists && list.length === 1) return prev;
       return {
         ...prev,
         config: {
@@ -768,16 +926,66 @@ export default function HostView({
     });
   };
 
+  // Clamp activePlayerIndex & judgeIndex cleanly whenever a player is removed
   const kickPlayer = (id) => {
     netRef.current?.kickPlayer(id);
-    setState((prev) => ({
-      ...prev,
-      players: prev.players.filter((p) => p.id !== id),
-    }));
+    setState((prev) => {
+      const removedIdx = prev.players.findIndex((p) => p.id === id);
+      if (removedIdx === -1) return prev;
+      const nextPlayers = prev.players.filter((p) => p.id !== id);
+      const count = nextPlayers.length;
+
+      if (count === 0) {
+        return {
+          ...prev,
+          players: [],
+          activePlayerIndex: 0,
+          judgeIndex: 0,
+          stealerId: null,
+          phase: PHASES.LOBBY,
+        };
+      }
+
+      let nextActive = prev.activePlayerIndex;
+      if (removedIdx < prev.activePlayerIndex) {
+        nextActive = prev.activePlayerIndex - 1;
+      }
+      nextActive = Math.max(0, Math.min(nextActive, count - 1));
+
+      let nextJudge = 0;
+      if (count >= 2) {
+        nextJudge = prev.judgeIndex;
+        if (removedIdx < prev.judgeIndex) {
+          nextJudge = prev.judgeIndex - 1;
+        }
+        nextJudge = Math.max(0, Math.min(nextJudge, count - 1));
+        if (removedIdx === prev.judgeIndex || nextJudge === nextActive) {
+          nextJudge = (nextActive - 1 + count) % count;
+        }
+      }
+
+      const wasStealer = prev.stealerId === id;
+      const nextPhase =
+        prev.phase !== PHASES.LOBBY && count < 2
+          ? PHASES.LOBBY
+          : wasStealer && (prev.phase === PHASES.STEAL_JUDGING || prev.phase === PHASES.STEAL_PLACING)
+            ? PHASES.REVEAL
+            : prev.phase;
+
+      return {
+        ...prev,
+        players: nextPlayers,
+        activePlayerIndex: nextActive,
+        judgeIndex: nextJudge,
+        stealerId: wasStealer ? null : prev.stealerId,
+        phase: nextPhase,
+      };
+    });
   };
 
   const handleStartGame = () => {
     if (state.players.length < 2) return;
+    matchSeqRef.current += 1;
     setState((prev) => startNewGame(prev));
   };
 
@@ -803,37 +1011,137 @@ export default function HostView({
     }
   };
 
+  const handleConnectSpotify = async () => {
+    const res = await startSpotifyLogin();
+    if (res?.blocked) {
+      setLocalSpotifyNotice(t.spotifyPopupBlocked);
+    }
+  };
+
   const activePlayer = getActivePlayer(state);
   const judgePlayer = getJudgePlayer(state);
   const stealerPlayer = getStealerPlayer(state);
   const winnerPlayer = state.players.find((p) => p.id === state.winnerId);
+  const resolvedOutcome = resolveOutcome(state.lastOutcome, lang);
+
+  const audioErrorText =
+    state.audioState.error === 'audioLoadError'
+      ? t.audioLoadError
+      : state.audioState.error || '';
+
+  // Partition timelines: Featured (Stealer & Active) prominently on top; others in compact 2-column grid below
+  const featuredPlayers = [];
+  const otherPlayers = [];
+  for (const p of state.players) {
+    if ((stealerPlayer && p.id === stealerPlayer.id) || (activePlayer && p.id === activePlayer.id)) {
+      featuredPlayers.push(p);
+    } else {
+      otherPlayers.push(p);
+    }
+  }
+  featuredPlayers.sort((a, b) => {
+    if (stealerPlayer && a.id === stealerPlayer.id) return -1;
+    if (stealerPlayer && b.id === stealerPlayer.id) return 1;
+    return 0;
+  });
+
+  const renderTimelineRow = (p, compact = false) => {
+    const isAct = p.id === activePlayer?.id;
+    const isJdg = p.id === judgePlayer?.id;
+    const isStl = p.id === stealerPlayer?.id;
+    const showLiveSlot =
+      ((state.phase === PHASES.PLACING ||
+        (state.phase === PHASES.STEAL_WINDOW &&
+          state.stealReason === 'TRADITIONAL_CHALLENGE')) &&
+        isAct) ||
+      (state.phase === PHASES.STEAL_PLACING && isStl);
+
+    return (
+      <div
+        key={p.id}
+        className={`timeline-row ${isAct ? 'is-active' : ''} ${isStl ? 'is-stealing' : ''} ${compact ? 'is-compact' : ''}`}
+      >
+        <div className="player-meta">
+          <div className="player-name-line">
+            <span className="avatar-dot" style={{ background: p.color }} />
+            <span className="player-name-text">{p.name}</span>
+            <span className={`status-dot ${p.connected ? '' : 'offline'}`} />
+          </div>
+          <div className="role-pills">
+            {isAct && <span className="pill pill-active">{t.roleActive}</span>}
+            {isJdg && <span className="pill pill-judge">{t.roleJudge}</span>}
+            {isStl && <span className="pill pill-steal">{t.roleStealing}</span>}
+          </div>
+          <div className="player-stats">
+            <span>🎵 {p.timeline.length}/{state.config.cardsToWin}</span>
+            <span>🪙 {p.tokens}</span>
+          </div>
+        </div>
+
+        <div className="cards-strip">
+          {p.timeline.length === 0 && !showLiveSlot && (
+            <div className="empty-strip-hint">{t.noCardsYet}</div>
+          )}
+
+          {showLiveSlot && state.previewSlot === 0 && (
+            <div className="song-card mystery-slot">
+              <strong style={{ fontSize: '1.6rem' }}>?</strong>
+              <span style={{ fontSize: '0.7rem' }}>{t.placingBadge}</span>
+            </div>
+          )}
+
+          {p.timeline.map((card, idx) => (
+            <React.Fragment key={`${card.id}-${idx}`}>
+              <div className={`song-card dec-${card.decade}`}>
+                <div className="card-year">{card.year}</div>
+                <div>
+                  <div className="card-title">{card.title}</div>
+                  <div className="card-artist">{card.artist}</div>
+                </div>
+              </div>
+              {showLiveSlot && state.previewSlot === idx + 1 && (
+                <div className="song-card mystery-slot">
+                  <strong style={{ fontSize: '1.6rem' }}>?</strong>
+                  <span style={{ fontSize: '0.7rem' }}>{t.placingBadge}</span>
+                </div>
+              )}
+            </React.Fragment>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="host-shell">
       {/* Top Bar */}
       <div className="host-topbar">
-        <div className="logo-inline">
-          <Disc3 size={28} color="#ff2d78" />
-          <span>HITSTER PARTY</span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          <div className="room-pill">
-            <span>ROOM</span>
-            <strong>{state.roomCode}</strong>
-            <span
-              className={`status-dot ${peerStatus === 'ready' ? '' : 'offline'}`}
-              title={`Host network: ${peerStatus}`}
-            />
+        {!embedded && (
+          <div className="logo-inline">
+            <Disc3 size={28} color="#e59f3c" />
+            <span>HITSTER PARTY</span>
           </div>
+        )}
+
+        <div className="host-topbar-actions">
+          {!embedded && (
+            <div className="room-pill">
+              <span>{t.roomLabel}</span>
+              <strong>{state.roomCode}</strong>
+              <span
+                className={`status-dot ${peerStatus === 'ready' ? '' : 'offline'}`}
+                title={`${t.hostNetTitle}: ${peerStatus}`}
+              />
+            </div>
+          )}
 
           <button
             className="btn btn-sm"
             onClick={() => updateConfig({ sfxEnabled: !state.config.sfxEnabled })}
-            title="Toggle sound effects"
+            title={t.sfxTitle}
           >
-            {state.config.sfxEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            SFX
+            {state.config.sfxEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            {t.sfxLabel}
           </button>
 
           {state.phase !== PHASES.LOBBY && (
@@ -841,26 +1149,28 @@ export default function HostView({
               <button
                 className="btn btn-sm"
                 onClick={() => setShowOverride((v) => !v)}
-                title="Emergency Host Override"
+                title={t.overrideTitle}
               >
-                <ShieldAlert size={16} color="#ffb800" />
-                Override
+                <ShieldAlert size={15} color="#e59f3c" />
+                {t.overrideLabel}
               </button>
-              <button className="btn btn-sm" onClick={handleBackToLobby}>
-                Lobby
-              </button>
+              {!embedded && (
+                <button className="btn btn-sm" onClick={handleBackToLobby}>
+                  {t.lobbyBtn}
+                </button>
+              )}
             </>
           )}
 
-          {!window.location.search.includes('embed=1') && (
+          {!embedded && (
             <>
               {state.phase === PHASES.LOBBY && (
                 <button className="btn btn-sm" onClick={onBack}>
-                  {lang === 'fr' ? 'Quitter' : 'Exit'}
+                  {t.exitBtn}
                 </button>
               )}
               <button className="btn btn-sm" onClick={handleReturnToPartyHub}>
-                {lang === 'fr' ? 'Salon Party' : 'Party Hub'}
+                {t.partyHubBtn}
               </button>
               {onLangChange && (
                 <button
@@ -877,41 +1187,39 @@ export default function HostView({
 
       {/* LOBBY VIEW */}
       {state.phase === PHASES.LOBBY ? (
-        <div className="lobby-grid">
-          {/* Left: QR + Players */}
-          <div className="panel">
+        <div className={`lobby-grid ${embedded ? 'lobby-grid-embedded' : ''}`}>
+          {/* Left: Players (+ QR when standalone) */}
+          <div className="panel panel-roster">
             <h3>
-              <Users size={20} color="#00e5a0" /> Join the Party
+              <Users size={20} color="#2ec4b6" /> {t.joinPartyTitle}
             </h3>
 
-            <div className="qr-hero">
-              <div className="qr-box">
-                {qrUrl ? <img src={qrUrl} alt="Join QR Code" /> : <div style={{ width: 170, height: 170 }} />}
-              </div>
-              <div>
-                <div style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 700 }}>
-                  SCAN QR OR ENTER CODE
+            {!embedded && (
+              <div className="qr-hero">
+                <div className="qr-box">
+                  {qrUrl ? <img src={qrUrl} alt="Join QR Code" /> : <div style={{ width: 150, height: 150 }} />}
                 </div>
-                <div className="room-code-big">{state.roomCode}</div>
-                <div className="join-url">{joinLink}</div>
+                <div>
+                  <div className="qr-kicker">{t.scanQrLabel}</div>
+                  <div className="room-code-big">{state.roomCode}</div>
+                  <div className="join-url">{joinLink}</div>
+                </div>
               </div>
-            </div>
+            )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+            <div className="roster-header-row">
               <span className="config-label" style={{ margin: 0 }}>
-                Players Connected ({state.players.length})
+                {t.playersConnected(state.players.length)}
               </span>
               {state.players.length === 2 && (
-                <span style={{ fontSize: '0.78rem', color: '#ffb800' }}>
-                  2-player mode: stealing disabled (other player is Judge)
-                </span>
+                <span className="two-player-note">{t.twoPlayerHint}</span>
               )}
             </div>
 
             <div className="player-roster">
               {state.players.length === 0 ? (
-                <div style={{ color: '#94a3b8', padding: '1rem', textAlign: 'center', background: 'rgba(255,255,255,0.03)', borderRadius: 12 }}>
-                  Waiting for players to scan the QR code on their phones...
+                <div className="roster-empty">
+                  {embedded ? t.waitingPlayersEmbedded : t.waitingPlayers}
                 </div>
               ) : (
                 state.players.map((p) => (
@@ -924,7 +1232,7 @@ export default function HostView({
                     <button
                       className="btn btn-sm"
                       onClick={() => kickPlayer(p.id)}
-                      title="Remove player"
+                      title={t.removePlayerTitle}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -944,127 +1252,120 @@ export default function HostView({
             >
               <Sparkles size={20} />
               {state.config.audioSource === 'spotify' && !spotifyConnected
-                ? 'Connect Spotify Premium first'
+                ? t.connectSpotifyFirst
                 : state.players.length < 2
-                  ? 'Need at least 2 players to start'
-                  : `Start Game (${state.players.length} Players)`}
+                  ? t.needTwoPlayers
+                  : t.startGameBtn(state.players.length)}
             </button>
           </div>
 
           {/* Right: Game Configuration */}
-          <div className="panel">
+          <div className="panel panel-settings">
             <h3>
-              <Settings size={20} color="#ff2d78" /> Game Settings
+              <Settings size={20} color="#e59f3c" /> {t.settingsTitle}
             </h3>
 
             <div className="config-group">
-              <span className="config-label">Game Mode</span>
+              <span className="config-label">{t.gameModeLabel}</span>
               <div className="segmented">
                 <button
                   className={`seg-btn ${state.config.gameMode === 'custom' ? 'active' : ''}`}
                   onClick={() => updateConfig({ gameMode: 'custom' })}
                 >
-                  <strong>Andia</strong>
-                  <small>Guess song/artist → place → buzz-in steal</small>
+                  <strong>{t.modeAndiaTitle}</strong>
+                  <small>{t.modeAndiaDesc}</small>
                 </button>
                 <button
                   className={`seg-btn ${state.config.gameMode === 'traditional' ? 'active' : ''}`}
                   onClick={() => updateConfig({ gameMode: 'traditional' })}
                 >
-                  <strong>Classic</strong>
-                  <small>Place year first → challenge → +token for song+artist</small>
+                  <strong>{t.modeClassicTitle}</strong>
+                  <small>{t.modeClassicDesc}</small>
                 </button>
               </div>
             </div>
 
             <div className="config-group">
-              <span className="config-label">Audio Source</span>
+              <span className="config-label">{t.audioSourceLabel}</span>
               <div className="segmented">
                 <button
                   className={`seg-btn ${state.config.audioSource === 'itunes' ? 'active' : ''}`}
                   onClick={() => updateConfig({ audioSource: 'itunes' })}
                 >
-                  <strong>iTunes 30s Previews</strong>
-                  <small>Zero login, spoiler-free</small>
+                  <strong>{t.itunesTitle}</strong>
+                  <small>{t.itunesDesc}</small>
                 </button>
                 <button
                   className={`seg-btn ${state.config.audioSource === 'spotify' ? 'active' : ''}`}
                   onClick={() => updateConfig({ audioSource: 'spotify' })}
                 >
-                  <strong>Spotify Web Playback</strong>
-                  <small>Full tracks (Premium)</small>
+                  <strong>{t.spotifyTitle}</strong>
+                  <small>{t.spotifyDesc}</small>
                 </button>
               </div>
 
               {state.config.audioSource === 'spotify' && (
-                <div
-                  style={{
-                    marginTop: '0.65rem',
-                    padding: '0.75rem 0.9rem',
-                    borderRadius: 12,
-                    background: 'rgba(29, 185, 84, 0.12)',
-                    border: '1px solid rgba(29, 185, 84, 0.4)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
+                <div className="spotify-box">
                   {spotifyConnected ? (
                     <>
-                      <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#4ade80' }}>
-                        ✓ Spotify Premium Connected (Spoiler-Free)
+                      <span className="spotify-connected-text">
+                        ✓ {t.spotifyConnectedLabel}
                       </span>
                       <button
                         className="btn btn-sm"
                         onClick={() => {
                           disconnectSpotify();
                           setSpotifyConnected(false);
+                          setLocalSpotifyNotice(null);
                         }}
                       >
-                        Disconnect
+                        {t.spotifyDisconnect}
                       </button>
                     </>
                   ) : (
                     <>
-                      <span style={{ fontSize: '0.84rem', color: '#cbd5e1' }}>
-                        Sign in with Spotify Premium to play full songs on the main screen.
-                      </span>
+                      <span className="spotify-prompt-text">{t.spotifyPrompt}</span>
                       <button
-                        className="btn btn-sm"
-                        style={{ background: '#1db954', color: '#04140a', border: 'none' }}
-                        onClick={() => startSpotifyLogin()}
+                        className="btn btn-sm btn-mint"
+                        onClick={handleConnectSpotify}
                       >
-                        <Music2 size={15} /> Connect Spotify
+                        <Music2 size={15} /> {t.spotifyConnectBtn}
                       </button>
                     </>
                   )}
-                  {spotifyNotice && (
-                    <div style={{ width: '100%', fontSize: '0.8rem', color: '#fde68a' }}>
-                      {spotifyNotice}
-                    </div>
+                  {localSpotifyNotice && (
+                    <div className="spotify-notice">{localSpotifyNotice}</div>
                   )}
                 </div>
               )}
             </div>
 
             <div className="config-group">
-              <span className="config-label">Rules & Tokens</span>
+              <span className="config-label">{t.rulesTokensLabel}</span>
               <div className="stepper-grid">
                 {[
-                  ['Starting Cards', 'startingCards', 0, 3],
-                  ['Cards to Win', 'cardsToWin', 4, 15],
-                  ['Start Tokens', 'startingTokens', 0, 5],
-                  ['Max Tokens', 'maxTokens', 1, 10],
-                  ['Steal Timer (s)', 'stealSeconds', 5, 20],
+                  [t.startingCards, 'startingCards', 0, 3],
+                  [t.cardsToWin, 'cardsToWin', 4, 15],
+                  [t.startTokens, 'startingTokens', 0, Math.min(5, state.config.maxTokens)],
+                  [t.maxTokens, 'maxTokens', 1, 10],
+                  [t.stealTimer, 'stealSeconds', 5, 20],
                 ].map(([label, key, min, max]) => (
                   <div key={key} className="stepper-card">
                     <span>{label}</span>
                     <div className="stepper-controls">
-                      <button onClick={() => updateConfig({ [key]: Math.max(min, state.config[key] - 1) })}>−</button>
+                      <button
+                        disabled={state.config[key] <= min}
+                        onClick={() => updateConfig({ [key]: Math.max(min, state.config[key] - 1) })}
+                      >
+                        -
+                      </button>
                       <strong>{state.config[key]}</strong>
-                      <button onClick={() => updateConfig({ [key]: Math.min(max, state.config[key] + 1) })}>+</button>
+                      <button
+                        disabled={state.config[key] >= max}
+                        onClick={() => updateConfig({ [key]: Math.min(max, state.config[key] + 1) })}
+                      >
+                        +
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1072,7 +1373,7 @@ export default function HostView({
             </div>
 
             <div className="config-group">
-              <span className="config-label">Decades</span>
+              <span className="config-label">{t.decadesLabel}</span>
               <div className="chip-row">
                 {DECADES.map((d) => (
                   <button
@@ -1080,14 +1381,14 @@ export default function HostView({
                     className={`chip ${state.config.decades.includes(d) ? 'selected' : ''}`}
                     onClick={() => toggleFilter('decades', d)}
                   >
-                    {d}
+                    {t.decades[d] || d}
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="config-group" style={{ marginBottom: 0 }}>
-              <span className="config-label">Genres</span>
+              <span className="config-label">{t.genresLabel}</span>
               <div className="chip-row">
                 {GENRES.map((g) => (
                   <button
@@ -1095,7 +1396,7 @@ export default function HostView({
                     className={`chip ${state.config.genres.includes(g) ? 'selected' : ''}`}
                     onClick={() => toggleFilter('genres', g)}
                   >
-                    {g}
+                    {t.genres[g] || g}
                   </button>
                 ))}
               </div>
@@ -1103,38 +1404,41 @@ export default function HostView({
           </div>
         </div>
       ) : (
-        /* ACTIVE PROJECTOR GAME BOARD */
-        <div>
+        /* ACTIVE MAIN SCREEN GAME BOARD */
+        <div className="active-board">
           {/* Emergency Host Override Drawer (spoiler-free!) */}
           {showOverride && (
             <div className="override-drawer">
-              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#fca5a5' }}>
-                Emergency Host Override (if Judge phone disconnects):
-              </div>
+              <div className="override-title">{t.overrideHeader}</div>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {(state.phase === PHASES.LOADING_SONG || state.phase === PHASES.PLACING) && (
+                  <button className="btn btn-sm btn-gold" onClick={() => handleGameAction(null, 'SKIP_SONG', {}, true)}>
+                    <SkipForward size={14} /> {t.overrideFreeRedraw}
+                  </button>
+                )}
                 {state.phase === PHASES.LISTENING && (
                   <>
                     <button className="btn btn-sm btn-danger" onClick={() => handleGameAction(null, 'JUDGE_DECISION', { decision: 'wrong' }, true)}>
-                      Wrong
+                      {t.overrideWrong}
                     </button>
                     <button className="btn btn-sm btn-mint" onClick={() => handleGameAction(null, 'JUDGE_DECISION', { decision: 'right' }, true)}>
-                      Right
+                      {t.overrideRight}
                     </button>
                     <button className="btn btn-sm btn-gold" onClick={() => handleGameAction(null, 'JUDGE_DECISION', { decision: 'token' }, true)}>
-                      Right + Token
+                      {t.overrideRightToken}
                     </button>
                     <button className="btn btn-sm" onClick={() => handleGameAction(null, 'SKIP_SONG', {}, true)}>
-                      Free Redraw
+                      {t.overrideFreeRedraw}
                     </button>
                   </>
                 )}
                 {state.phase === PHASES.STEAL_JUDGING && (
                   <>
                     <button className="btn btn-sm btn-mint" onClick={() => handleGameAction(null, 'STEAL_JUDGE_DECISION', { decision: 'right' }, true)}>
-                      Stealer Right
+                      {t.overrideStealerRight}
                     </button>
                     <button className="btn btn-sm btn-danger" onClick={() => handleGameAction(null, 'STEAL_JUDGE_DECISION', { decision: 'wrong' }, true)}>
-                      Stealer Wrong
+                      {t.overrideStealerWrong}
                     </button>
                   </>
                 )}
@@ -1146,7 +1450,7 @@ export default function HostView({
                           className="btn btn-sm btn-gold"
                           onClick={() => handleGameAction(null, 'AWARD_BONUS_TOKEN', {}, true)}
                         >
-                          ★ Bonus Token (Song+Artist)
+                          {t.overrideBonusToken}
                         </button>
                       )}
                       {state.phase === PHASES.STEAL_WINDOW && (
@@ -1154,26 +1458,26 @@ export default function HostView({
                           className="btn btn-sm btn-primary"
                           onClick={() => handleGameAction(null, 'SKIP_CHALLENGE_WINDOW', {}, true)}
                         >
-                          Reveal Now
+                          {t.overrideRevealNow}
                         </button>
                       )}
                     </>
                   )}
                 {state.phase === PHASES.REVEAL && (
                   <button className="btn btn-sm btn-primary" onClick={() => handleGameAction(null, 'NEXT_TURN', {}, true)}>
-                    Next Turn
+                    {t.overrideNextTurn}
                   </button>
                 )}
               </div>
             </div>
           )}
 
-          {/* Center Stage (Audio Player + Phase Banner — Zero Spoilers!) */}
+          {/* Center Stage (Audio Player + Phase Banner, Zero Spoilers!) */}
           <div className={`stage-card ${state.phase === PHASES.STEAL_WINDOW ? 'steal-alert' : ''}`}>
             <div style={{ display: 'flex', alignItems: 'center' }}>
               <div className="vinyl-wrap">
                 <div className={`vinyl ${state.audioState.isPlaying ? 'spinning' : ''}`}>
-                  <Disc3 size={28} color="#fff" />
+                  <Disc3 size={24} color="#f4ebd9" />
                 </div>
               </div>
               <div className={`eq-bars ${state.audioState.isPlaying ? 'active' : ''}`}>
@@ -1187,32 +1491,49 @@ export default function HostView({
             {/* Phase Info */}
             <div>
               <div className="phase-kicker">
-                Round {state.round} • Judge: {judgePlayer?.name || '-'}
+                {t.roundJudge(state.round, judgePlayer?.name)}
               </div>
 
               {state.phase === PHASES.LOADING_SONG && (
                 <>
-                  <h2 className="stage-headline">Cueing up the next track...</h2>
+                  <h2 className="stage-headline">{t.loadingHeadline}</h2>
                   <p className="stage-sub">
-                    {state.config.audioSource === 'spotify'
-                      ? 'Fetching a spoiler-free full track from Spotify...'
-                      : 'Fetching a spoiler-free preview from iTunes...'}
+                    {state.config.audioSource === 'spotify' ? t.loadingSpotify : t.loadingItunes}
                   </p>
+                  {audioErrorText && (
+                    <div className="audio-error-box">
+                      <span>{audioErrorText}</span>
+                      <button
+                        className="btn btn-sm btn-gold"
+                        onClick={() => handleGameAction(null, 'SKIP_SONG', {}, true)}
+                      >
+                        <SkipForward size={15} /> {t.skipSongRedraw}
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
 
               {state.phase === PHASES.LISTENING && (
                 <>
                   <h2 className="stage-headline">
-                    <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span> is guessing!
+                    <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span>{' '}
+                    {lang === 'fr' ? 'devine !' : 'is guessing!'}
                   </h2>
                   <p className="stage-sub">
-                    Guess the <strong>Song Title</strong> and/or <strong>Artist</strong> aloud. Judge ({judgePlayer?.name}) scores on their phone.
+                    {t.listeningSubPrefix} <strong>{t.songTitle}</strong> {t.andOr}{' '}
+                    <strong>{t.artist}</strong> {t.listeningSubSuffix(judgePlayer?.name || '-')}
                   </p>
-                  {state.audioState.error && (
-                    <p style={{ color: '#f87171', marginTop: '0.5rem', fontSize: '0.9rem' }}>
-                      {state.audioState.error}
-                    </p>
+                  {audioErrorText && (
+                    <div className="audio-error-box">
+                      <span>{audioErrorText}</span>
+                      <button
+                        className="btn btn-sm btn-gold"
+                        onClick={() => handleGameAction(null, 'SKIP_SONG', {}, true)}
+                      >
+                        <SkipForward size={15} /> {t.skipSongRedraw}
+                      </button>
+                    </div>
                   )}
                 </>
               )}
@@ -1222,38 +1543,41 @@ export default function HostView({
                   <h2 className="stage-headline">
                     {state.config.gameMode === 'traditional' ? (
                       <>
-                        <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span> is placing the year!
+                        <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span>{' '}
+                        {lang === 'fr' ? "place l'année !" : 'is placing the year!'}
                       </>
                     ) : (
                       <>
-                        Nice! <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span> is placing the card...
+                        {lang === 'fr' ? 'Bravo ! ' : 'Nice! '}
+                        <span style={{ color: activePlayer?.color }}>{activePlayer?.name}</span>{' '}
+                        {lang === 'fr' ? 'place la carte...' : 'is placing the card...'}
                       </>
                     )}
                   </h2>
                   <p className="stage-sub">
                     {state.config.gameMode === 'traditional'
                       ? state.bonusAwardedThisTurn
-                        ? '★ Bonus Token earned for naming Song + Artist! Lock in your timeline spot.'
-                        : 'Place the card in chronological order! Name Song + Artist aloud for a Bonus Token.'
-                      : `${state.lastOutcome?.message ? `★ ${state.lastOutcome.message} ` : ''}Watch their timeline below as they pick a year slot!`}
+                        ? t.classicBonusEarned
+                        : t.classicPlaceSub
+                      : `${resolvedOutcome.message ? `★ ${resolvedOutcome.message} ` : ''}${t.andiaPlaceSub}`}
                   </p>
                 </>
               )}
 
               {state.phase === PHASES.STEAL_WINDOW && (
                 <>
-                  <h2 className="stage-headline" style={{ color: '#ffb800' }}>
-                    <Zap size={28} style={{ verticalAlign: 'middle' }} />{' '}
+                  <h2 className="stage-headline stage-headline-ochre">
+                    <Zap size={24} style={{ verticalAlign: 'middle' }} />{' '}
                     {state.stealReason === 'TRADITIONAL_CHALLENGE'
-                      ? 'CHALLENGE / STEAL WINDOW!'
-                      : 'STEAL WINDOW OPEN!'}
+                      ? t.challengeWindowTitle
+                      : t.stealWindowTitle}
                   </h2>
                   <p className="stage-sub">
                     {state.stealReason === 'TRADITIONAL_CHALLENGE'
-                      ? `${activePlayer?.name} locked in their spot! Think they're wrong? Buzz in with 1 Token to challenge!`
+                      ? t.challengeWindowSub(activePlayer?.name || '')
                       : state.stealReason === 'ORDER_WRONG'
-                        ? 'Wrong timeline spot! (Year still hidden!) First player with a token to buzz in places it!'
-                        : 'Missed Song/Artist! First player with a token to buzz in guesses & places it!'}
+                        ? t.orderWrongSub
+                        : t.songWrongSub}
                   </p>
                   <div className="steal-bar-wrap">
                     <div className="steal-bar-track">
@@ -1270,34 +1594,34 @@ export default function HostView({
 
               {state.phase === PHASES.STEAL_JUDGING && (
                 <>
-                  <h2 className="stage-headline" style={{ color: '#ffb800' }}>
-                    ⚡ {stealerPlayer?.name} BUZZED IN!
+                  <h2 className="stage-headline stage-headline-ochre">
+                    {t.buzzedInTitle(stealerPlayer?.name || '')}
                   </h2>
                   <p className="stage-sub">
-                    Guess the Song Title or Artist aloud for Judge <strong>{judgePlayer?.name}</strong>!
+                    {t.buzzedInSub(judgePlayer?.name || '')}
                   </p>
                 </>
               )}
 
               {state.phase === PHASES.STEAL_PLACING && (
                 <>
-                  <h2 className="stage-headline" style={{ color: '#ffb800' }}>
-                    ⚡ {stealerPlayer?.name} is placing the stolen card!
+                  <h2 className="stage-headline stage-headline-ochre">
+                    {t.stealerPlacingTitle(stealerPlayer?.name || '')}
                   </h2>
-                  <p className="stage-sub">Get the chronological order right to keep it!</p>
+                  <p className="stage-sub">{t.stealerPlacingSub}</p>
                 </>
               )}
 
               {state.phase === PHASES.REVEAL && state.currentCard && (
                 <>
-                  <h2 className="stage-headline">{state.lastOutcome?.message || 'Track Revealed!'}</h2>
-                  <p className="stage-sub">{state.lastOutcome?.detail}</p>
+                  <h2 className="stage-headline">{resolvedOutcome.message || t.trackRevealed}</h2>
+                  <p className="stage-sub">{resolvedOutcome.detail}</p>
                   <div className="reveal-card">
                     <div className="reveal-year">{state.currentCard.year}</div>
                     <div>
-                      <div style={{ fontSize: '1.25rem', fontWeight: 800 }}>{state.currentCard.title}</div>
-                      <div style={{ color: '#cbd5e1', fontSize: '0.95rem' }}>
-                        {state.currentCard.artist} • {state.currentCard.genre}
+                      <div className="reveal-title">{state.currentCard.title}</div>
+                      <div className="reveal-meta">
+                        {state.currentCard.artist} • {t.genres[state.currentCard.genre] || state.currentCard.genre}
                       </div>
                     </div>
                   </div>
@@ -1306,18 +1630,17 @@ export default function HostView({
 
               {state.phase === PHASES.GAME_OVER && (
                 <>
-                  <h2 className="stage-headline" style={{ color: '#ffb800' }}>
-                    <Trophy size={30} style={{ verticalAlign: 'middle' }} /> {winnerPlayer?.name} WINS!
+                  <h2 className="stage-headline stage-headline-ochre">
+                    <Trophy size={26} style={{ verticalAlign: 'middle' }} />{' '}
+                    {t.playerWins(winnerPlayer?.name || '')}
                   </h2>
-                  <p className="stage-sub">
-                    Reached {state.config.cardsToWin} cards in chronological order!
-                  </p>
+                  <p className="stage-sub">{t.gameOverSub(state.config.cardsToWin)}</p>
                   {state.currentCard && (
                     <div className="reveal-card">
                       <div className="reveal-year">{state.currentCard.year}</div>
                       <div>
-                        <div style={{ fontSize: '1.15rem', fontWeight: 800 }}>{state.currentCard.title}</div>
-                        <div style={{ color: '#cbd5e1', fontSize: '0.9rem' }}>{state.currentCard.artist}</div>
+                        <div className="reveal-title">{state.currentCard.title}</div>
+                        <div className="reveal-meta">{state.currentCard.artist}</div>
                       </div>
                     </div>
                   )}
@@ -1325,46 +1648,53 @@ export default function HostView({
               )}
             </div>
 
-            {/* Right Controls: Clean Play Button OR Next Turn */}
+            {/* Right Controls: Clean Play Button, Skip on Load Error, OR Next Turn */}
             <div className="audio-controls">
               {state.phase === PHASES.REVEAL ? (
                 <button
                   className="btn btn-primary btn-lg"
                   onClick={() => handleGameAction(null, 'NEXT_TURN', {}, true)}
                 >
-                  Next Turn <ArrowRight size={20} />
+                  {t.nextTurnBtn} <ArrowRight size={18} />
                 </button>
               ) : state.phase === PHASES.GAME_OVER ? (
                 <button className="btn btn-gold btn-lg" onClick={handleStartGame}>
-                  Play Again
+                  {t.playAgainBtn}
+                </button>
+              ) : state.phase === PHASES.LOADING_SONG && audioErrorText ? (
+                <button
+                  className="btn btn-gold btn-lg"
+                  onClick={() => handleGameAction(null, 'SKIP_SONG', {}, true)}
+                >
+                  <SkipForward size={18} /> {t.skipSongRedraw}
                 </button>
               ) : (
                 <>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', gap: '0.45rem' }}>
                     <button
                       className="btn btn-primary btn-lg"
                       disabled={state.audioState.loading || state.phase === PHASES.LOADING_SONG}
                       onClick={togglePlay}
                     >
-                      {state.audioState.isPlaying ? <Pause size={22} /> : <Play size={22} />}
-                      {state.audioState.isPlaying ? 'Pause' : 'Play'}
+                      {state.audioState.isPlaying ? <Pause size={20} /> : <Play size={20} />}
+                      {state.audioState.isPlaying ? t.pauseBtn : t.playBtn}
                     </button>
                     <button
                       className="btn"
                       disabled={state.audioState.loading || state.phase === PHASES.LOADING_SONG}
                       onClick={() => audioRef.current?.replay().catch(() => {})}
-                      title="Replay from start"
+                      title={t.replayTitle}
                     >
-                      <RotateCcw size={18} />
+                      <RotateCcw size={17} />
                     </button>
                     {state.config.audioSource === 'spotify' && (
                       <button
                         className="btn"
                         disabled={!state.audioState.isPlaying}
                         onClick={() => audioRef.current?.skipForward(30000).catch(() => {})}
-                        title="Skip ahead 30 seconds"
+                        title={t.skipAheadTitle}
                       >
-                        <FastForward size={18} /> +30s
+                        <FastForward size={17} /> +30s
                       </button>
                     )}
                   </div>
@@ -1379,85 +1709,14 @@ export default function HostView({
             </div>
           </div>
 
-          {/* All Players' Chronological Timelines (Stealer & Active Player pinned to top) */}
+          {/* All Players' Chronological Timelines: Active/Stealer prominent on top, others compact 2-col grid below */}
           <div className="timelines-list">
-            {[...state.players]
-              .sort((a, b) => {
-                const rank = (pl) => {
-                  if (stealerPlayer?.id && pl.id === stealerPlayer.id) return 0;
-                  if (activePlayer?.id && pl.id === activePlayer.id) return 1;
-                  return 2;
-                };
-                return rank(a) - rank(b);
-              })
-              .map((p) => {
-              const isAct = p.id === activePlayer?.id;
-              const isJdg = p.id === judgePlayer?.id;
-              const isStl = p.id === stealerPlayer?.id;
-              const showLiveSlot =
-                ((state.phase === PHASES.PLACING ||
-                  (state.phase === PHASES.STEAL_WINDOW &&
-                    state.stealReason === 'TRADITIONAL_CHALLENGE')) &&
-                  isAct) ||
-                (state.phase === PHASES.STEAL_PLACING && isStl);
-
-              return (
-                <div
-                  key={p.id}
-                  className={`timeline-row ${isAct ? 'is-active' : ''} ${isStl ? 'is-stealing' : ''}`}
-                >
-                  <div className="player-meta">
-                    <div className="player-name-line">
-                      <span className="avatar-dot" style={{ background: p.color }} />
-                      <span>{p.name}</span>
-                      <span className={`status-dot ${p.connected ? '' : 'offline'}`} />
-                    </div>
-                    <div className="role-pills">
-                      {isAct && <span className="pill pill-active">Active</span>}
-                      {isJdg && <span className="pill pill-judge">Judge</span>}
-                      {isStl && <span className="pill pill-steal">Stealing</span>}
-                    </div>
-                    <div className="player-stats">
-                      <span>🎵 {p.timeline.length}/{state.config.cardsToWin}</span>
-                      <span>🪙 {p.tokens}</span>
-                    </div>
-                  </div>
-
-                  <div className="cards-strip">
-                    {p.timeline.length === 0 && !showLiveSlot && (
-                      <div style={{ color: '#64748b', fontSize: '0.9rem', padding: '0.5rem 0' }}>
-                        No cards yet
-                      </div>
-                    )}
-
-                    {showLiveSlot && state.previewSlot === 0 && (
-                      <div className="song-card mystery-slot">
-                        <strong style={{ fontSize: '1.8rem' }}>?</strong>
-                        <span style={{ fontSize: '0.72rem' }}>PLACING</span>
-                      </div>
-                    )}
-
-                    {p.timeline.map((card, idx) => (
-                      <React.Fragment key={`${card.id}-${idx}`}>
-                        <div className={`song-card dec-${card.decade}`}>
-                          <div className="card-year">{card.year}</div>
-                          <div>
-                            <div className="card-title">{card.title}</div>
-                            <div className="card-artist">{card.artist}</div>
-                          </div>
-                        </div>
-                        {showLiveSlot && state.previewSlot === idx + 1 && (
-                          <div className="song-card mystery-slot">
-                            <strong style={{ fontSize: '1.8rem' }}>?</strong>
-                            <span style={{ fontSize: '0.72rem' }}>PLACING</span>
-                          </div>
-                        )}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+            {featuredPlayers.map((p) => renderTimelineRow(p, false))}
+            {otherPlayers.length > 0 && (
+              <div className={`timelines-others-grid ${otherPlayers.length === 1 ? 'single-other' : ''}`}>
+                {otherPlayers.map((p) => renderTimelineRow(p, true))}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -22,7 +22,7 @@ export function generateRoomCode() {
 
 export async function readLobbyLaunch(roomCode) {
   try {
-    const snap = await get(ref(db, `lobby/${roomCode.toUpperCase()}/launch`));
+    const snap = await get(ref(db, `lobbies/${roomCode.toUpperCase()}/launch`));
     return snap.exists() ? snap.val() : null;
   } catch {
     return null;
@@ -31,7 +31,7 @@ export async function readLobbyLaunch(roomCode) {
 
 export async function clearLobbyLaunch(roomCode) {
   try {
-    await remove(ref(db, `lobby/${roomCode.toUpperCase()}/launch`));
+    await remove(ref(db, `lobbies/${roomCode.toUpperCase()}/launch`));
   } catch {
     // Ignore
   }

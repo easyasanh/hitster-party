@@ -2,7 +2,7 @@
 
 export const SPOTIFY_CLIENT_ID = '06ded3fef68a438e9a890095d34a4ad9';
 
-const TOKENS_KEY = 'hitster_spotify_tokens_v1';
+export const SPOTIFY_TOKENS_KEY = 'hitster_spotify_tokens_v1';
 const VERIFIER_KEY = 'hitster_spotify_verifier_v1';
 const SCOPES = [
   'streaming',
@@ -14,7 +14,6 @@ const SCOPES = [
 
 export function getSpotifyRedirectUri() {
   if (typeof window === 'undefined') return 'https://boardroomarcade.com/games/hitster/';
-  // Ensure trailing slash matches registered Redirect URI https://hitster.hariz.co.uk/
   const path = window.location.pathname.endsWith('/')
     ? window.location.pathname
     : `${window.location.pathname}/`;
@@ -51,16 +50,38 @@ export async function startSpotifyLogin() {
     state: 'spotify-host-auth',
   });
 
-  window.location.href = `https://accounts.spotify.com/authorize?${params.toString()}`;
+  const authUrl = `https://accounts.spotify.com/authorize?${params.toString()}`;
+
+  // When running inside an iframe, Spotify blocks framing via X-Frame-Options: open a popup instead.
+  if (typeof window !== 'undefined' && window.self !== window.top) {
+    const popup = window.open(authUrl, 'spotify_auth', 'width=520,height=720');
+    if (!popup) {
+      return { blocked: true };
+    }
+    return { popup: true };
+  }
+
+  window.location.href = authUrl;
+  return { redirected: true };
 }
 
 export function loadSpotifyTokens() {
   try {
-    const raw = localStorage.getItem(TOKENS_KEY);
+    const raw = localStorage.getItem(SPOTIFY_TOKENS_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
+}
+
+export function saveSpotifyTokensPayload(payload) {
+  if (!payload) return null;
+  try {
+    localStorage.setItem(SPOTIFY_TOKENS_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors
+  }
+  return payload;
 }
 
 function saveSpotifyTokens(data) {
@@ -70,18 +91,42 @@ function saveSpotifyTokens(data) {
     refreshToken: data.refresh_token || existing?.refreshToken || null,
     expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
   };
-  localStorage.setItem(TOKENS_KEY, JSON.stringify(payload));
-  return payload;
+  return saveSpotifyTokensPayload(payload);
 }
 
 export function disconnectSpotify() {
-  localStorage.removeItem(TOKENS_KEY);
+  localStorage.removeItem(SPOTIFY_TOKENS_KEY);
   localStorage.removeItem(VERIFIER_KEY);
 }
 
 export function isSpotifyConnected() {
   const tokens = loadSpotifyTokens();
   return Boolean(tokens && (tokens.accessToken || tokens.refreshToken));
+}
+
+function notifyOpenerAndClose(payload) {
+  if (typeof window === 'undefined') return false;
+  if (window.opener && !window.opener.closed) {
+    try {
+      window.opener.postMessage(
+        { type: 'HITSTER_SPOTIFY_AUTH', ...payload },
+        window.location.origin
+      );
+    } catch {
+      try {
+        window.opener.postMessage({ type: 'HITSTER_SPOTIFY_AUTH', ...payload }, '*');
+      } catch {
+        // Ignore postMessage errors; localStorage fallback still notifies opener
+      }
+    }
+    try {
+      window.close();
+    } catch {
+      // Ignore close failures
+    }
+    return true;
+  }
+  return false;
 }
 
 export async function handleSpotifyCallbackIfPresent() {
@@ -97,12 +142,16 @@ export async function handleSpotifyCallbackIfPresent() {
   window.history.replaceState({}, '', window.location.pathname);
 
   if (error || !code) {
-    return { handled: true, error: error || 'Spotify login was cancelled.' };
+    const errMsg = error || 'Spotify login was cancelled.';
+    notifyOpenerAndClose({ ok: false, error: errMsg });
+    return { handled: true, error: errMsg };
   }
 
   const verifier = localStorage.getItem(VERIFIER_KEY);
   if (!verifier) {
-    return { handled: true, error: 'Missing PKCE verifier. Please try connecting again.' };
+    const errMsg = 'Missing PKCE verifier. Please try connecting again.';
+    notifyOpenerAndClose({ ok: false, error: errMsg });
+    return { handled: true, error: errMsg };
   }
 
   const res = await fetch('https://accounts.spotify.com/api/token', {
@@ -119,13 +168,16 @@ export async function handleSpotifyCallbackIfPresent() {
 
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
-    return { handled: true, error: `Spotify token exchange failed (${res.status}): ${txt}` };
+    const errMsg = `Spotify token exchange failed (${res.status}): ${txt}`;
+    notifyOpenerAndClose({ ok: false, error: errMsg });
+    return { handled: true, error: errMsg };
   }
 
   const data = await res.json();
-  saveSpotifyTokens(data);
+  const saved = saveSpotifyTokens(data);
   localStorage.removeItem(VERIFIER_KEY);
-  return { handled: true, ok: true };
+  const closedPopup = notifyOpenerAndClose({ ok: true, tokens: saved });
+  return { handled: true, ok: true, closedPopup };
 }
 
 export async function getValidSpotifyAccessToken() {

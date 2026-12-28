@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Tv, Smartphone, Disc3 } from 'lucide-react';
+import { Monitor, Smartphone, Disc3 } from 'lucide-react';
 import HostView from './components/HostView';
 import PlayerView from './components/PlayerView';
 import { handleSpotifyCallbackIfPresent } from './audio/spotifyAuth';
 import { getInitialLang, saveLang, LOBBY_URL } from './net/lobbyHandoff';
+import { getT } from './i18n';
 
 function getUrlParams() {
   if (typeof window === 'undefined') return {};
@@ -15,6 +16,7 @@ function getUrlParams() {
     name: params.get('name') || '',
     color: params.get('color') || '',
     fromLobby: params.get('from') === 'lobby',
+    embed: params.get('embed') === '1',
   };
 }
 
@@ -30,18 +32,32 @@ export default function App() {
   const [preferSpotify, setPreferSpotify] = useState(false);
 
   const handleLangChange = (next) => {
+    if (next !== 'en' && next !== 'fr') return;
     setLang(next);
     saveLang(next);
   };
 
-  // Handle Spotify PKCE OAuth redirect back to https://hitster.hariz.co.uk/
+  // Live language sync from Boardroom Arcade parent shell without reloading iframe
+  useEffect(() => {
+    const onMessage = (e) => {
+      if (e.data?.type === 'HARIZ_SET_LANG' && (e.data.lang === 'en' || e.data.lang === 'fr')) {
+        setLang(e.data.lang);
+        saveLang(e.data.lang);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  // Handle Spotify PKCE OAuth callback (both standalone redirect and embedded popup flow)
   useEffect(() => {
     handleSpotifyCallbackIfPresent().then((res) => {
       if (res?.handled) {
+        if (res.closedPopup) return;
         setRole('host');
         if (res.ok) {
           setPreferSpotify(true);
-          setSpotifyAuthMessage(lang === 'fr' ? 'Spotify Premium connecté !' : 'Spotify Premium connected!');
+          setSpotifyAuthMessage(getT(lang).spotifyConnectedNotice);
         } else if (res.error) {
           setSpotifyAuthMessage(res.error);
         }
@@ -49,12 +65,15 @@ export default function App() {
     });
   }, []);
 
+  const t = getT(lang);
+
   if (role === 'host') {
     return (
       <HostView
         initialRoomCode={initial.room}
         initialAudioSource={preferSpotify ? 'spotify' : 'itunes'}
         spotifyNotice={spotifyAuthMessage}
+        isEmbedded={initial.embed}
         lang={lang}
         onLangChange={handleLangChange}
         onBack={() => {
@@ -81,6 +100,7 @@ export default function App() {
         initialName={initial.name}
         initialColor={initial.color}
         fromLobby={initial.fromLobby}
+        isEmbedded={initial.embed}
         lang={lang}
         onLangChange={handleLangChange}
         onBack={() => {
@@ -95,23 +115,15 @@ export default function App() {
 
   return (
     <div className="landing" style={{ position: 'relative' }}>
-      <div style={{ position: 'absolute', top: 18, right: 18, display: 'flex', gap: 6 }}>
+      <div className="landing-lang-row">
         <button
-          className="btn btn-sm"
-          style={{
-            background: lang === 'en' ? '#ffffff' : 'rgba(255,255,255,0.08)',
-            color: lang === 'en' ? '#090a14' : '#cbd5e1',
-          }}
+          className={`btn btn-sm ${lang === 'en' ? 'btn-gold' : ''}`}
           onClick={() => handleLangChange('en')}
         >
           EN
         </button>
         <button
-          className="btn btn-sm"
-          style={{
-            background: lang === 'fr' ? '#ffffff' : 'rgba(255,255,255,0.08)',
-            color: lang === 'fr' ? '#090a14' : '#cbd5e1',
-          }}
+          className={`btn btn-sm ${lang === 'fr' ? 'btn-gold' : ''}`}
           onClick={() => handleLangChange('fr')}
         >
           FR
@@ -119,47 +131,32 @@ export default function App() {
       </div>
 
       <div className="brand-badge">
-        <Disc3 size={15} /> {lang === 'fr' ? 'Chronologie Musicale Multijoueur' : 'Multiplayer Music Timeline'}
+        <Disc3 size={15} /> {t.brandTag}
       </div>
       <h1 className="landing-title">HITSTER PARTY</h1>
-      <p className="landing-sub">
-        {lang === 'fr'
-          ? 'Affichez sur le grand écran, scannez sur vos téléphones, devinez le hit, placez-le dans le temps, et volez avec vos jetons !'
-          : 'Open on the main screen, scan in on your phones, guess the hit, place it in time, and buzz in with a token to steal!'}
-      </p>
+      <p className="landing-sub">{t.landingSub}</p>
 
       <div className="landing-cards">
         <button className="mode-card" onClick={() => setRole('host')}>
           <div className="mode-icon">
-            <Tv size={26} />
+            <Monitor size={26} />
           </div>
-          <h2>{lang === 'fr' ? 'Animer sur le Grand Écran' : 'Host on The Big Screen'}</h2>
-          <p>
-            {lang === 'fr'
-              ? 'Ouvrez sur votre ordinateur connecté à la télé. Joue la musique sans spoiler et affiche chaque chronologie.'
-              : 'Open this on your laptop connected to the main screen. Plays spoiler-free music and displays every timeline.'}
-          </p>
+          <h2>{t.hostTitle}</h2>
+          <p>{t.hostDesc}</p>
         </button>
 
         <button className="mode-card secondary" onClick={() => setRole('player')}>
           <div className="mode-icon">
             <Smartphone size={26} />
           </div>
-          <h2>{lang === 'fr' ? 'Rejoindre sur Téléphone' : 'Join on Phone'}</h2>
-          <p>
-            {lang === 'fr'
-              ? 'Entrez le code à 4 lettres pour juger, placer vos cartes et buzzer pour voler !'
-              : 'Enter the 4-letter room code to judge, place cards on your timeline, and buzz in to steal!'}
-          </p>
+          <h2>{t.joinTitle}</h2>
+          <p>{t.joinDesc}</p>
         </button>
       </div>
 
       <div style={{ marginTop: 28 }}>
-        <a
-          href={LOBBY_URL}
-          style={{ color: '#94a3b8', fontSize: '0.9rem', textDecoration: 'underline' }}
-        >
-          {lang === 'fr' ? '← Retour à Boardroom Arcade' : '← Back to Boardroom Arcade'}
+        <a href={LOBBY_URL} className="landing-back-link">
+          {t.backToArcade}
         </a>
       </div>
     </div>

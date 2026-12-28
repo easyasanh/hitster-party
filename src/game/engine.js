@@ -24,8 +24,8 @@ export const AVATAR_COLORS = [
 ];
 
 export const DEFAULT_CONFIG = {
-  gameMode: 'custom', // 'custom' | 'traditional' (placeholder)
-  audioSource: 'itunes', // 'itunes' | 'spotify' (placeholder)
+  gameMode: 'custom', // 'custom' | 'traditional'
+  audioSource: 'itunes', // 'itunes' | 'spotify'
   startingCards: 1,
   cardsToWin: 10,
   startingTokens: 2,
@@ -45,6 +45,7 @@ export function createInitialGameState(roomCode) {
     deck: [],
     usedSongIds: [],
     round: 0,
+    loadNonce: 0,
     activePlayerIndex: 0,
     judgeIndex: 0,
     currentCard: null, // NEVER sent to non-judge clients until REVEAL/GAME_OVER
@@ -160,6 +161,7 @@ export function startNewGame(state) {
     deck,
     usedSongIds,
     round: 1,
+    loadNonce: (state.loadNonce || 0) + 1,
     activePlayerIndex,
     judgeIndex,
     currentCard: null,
@@ -196,6 +198,7 @@ export function advanceToNextTurn(state) {
     ...state,
     phase: PHASES.LOADING_SONG,
     round: state.round + 1,
+    loadNonce: (state.loadNonce || 0) + 1,
     activePlayerIndex: nextActive,
     judgeIndex: nextJudge,
     currentCard: null,

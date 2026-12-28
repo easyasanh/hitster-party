@@ -22,6 +22,7 @@ import {
   generatePlayerId,
 } from '../net/peerClient';
 import { LOBBY_URL } from '../net/lobbyHandoff';
+import { getT, resolveOutcome } from '../i18n';
 
 export default function PlayerView({
   initialRoomCode,
@@ -29,8 +30,8 @@ export default function PlayerView({
   initialName = '',
   initialColor = '',
   fromLobby = false,
+  isEmbedded = false,
   lang = 'en',
-  onLangChange,
   onBack,
 }) {
   const existing = loadSession();
@@ -49,8 +50,10 @@ export default function PlayerView({
   const [view, setView] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [stealSecsLeft, setStealSecsLeft] = useState(0);
+  const [notice, setNotice] = useState(null);
 
   const clientRef = useRef(null);
+  const t = getT(lang);
 
   // Auto-reconnect if launched from lobby OR if saved session matches the URL room
   useEffect(() => {
@@ -97,6 +100,7 @@ export default function PlayerView({
     saveSession({ roomCode: cleanCode, playerId, name: cleanName, color: playerColor });
 
     clientRef.current?.destroy();
+    setNotice(null);
     setJoined(true);
     setStatus('connecting');
 
@@ -109,7 +113,7 @@ export default function PlayerView({
       onStatusChange: (s) => setStatus(s),
       onState: (nextView) => setView(nextView),
       onReturnLobby: (msg) => {
-        if (window.location.search.includes('embed=1') || window.parent !== window) {
+        if (isEmbedded || window.location.search.includes('embed=1') || window.parent !== window) {
           window.parent.postMessage({ type: 'HARIZ_RETURN_LOBBY' }, '*');
           return;
         }
@@ -124,7 +128,7 @@ export default function PlayerView({
         setJoined(false);
         setView(null);
         setStatus('idle');
-        alert('You were removed from the room by the host.');
+        setNotice('kickedNotice');
       },
     });
   };
@@ -163,17 +167,28 @@ export default function PlayerView({
         <div className="phone-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div className="logo-inline">
-              <Disc3 size={24} color="#ff2d78" />
-              <span>Join Party</span>
+              <Disc3 size={24} color="#e59f3c" />
+              <span>{t.joinPartyHeader}</span>
             </div>
-            <button className="btn btn-sm" onClick={onBack}>
-              Back
-            </button>
+            {!isEmbedded && (
+              <button className="btn btn-sm" onClick={onBack}>
+                {t.backBtn}
+              </button>
+            )}
           </div>
+
+          {notice && (
+            <div className="inline-notice-banner">
+              <span>{notice === 'kickedNotice' ? t.kickedNotice : notice}</span>
+              <button type="button" className="btn btn-sm" onClick={() => setNotice(null)}>
+                {t.dismissBtn}
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handleJoinSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div>
-              <label className="config-label">4-Letter Room Code</label>
+              <label className="config-label">{t.roomCodeInputLabel}</label>
               <input
                 className="input-field code-input"
                 maxLength={4}
@@ -184,7 +199,7 @@ export default function PlayerView({
             </div>
 
             <div>
-              <label className="config-label">Your Name</label>
+              <label className="config-label">{t.yourNameLabel}</label>
               <input
                 className="input-field"
                 maxLength={18}
@@ -195,7 +210,7 @@ export default function PlayerView({
             </div>
 
             <div>
-              <label className="config-label">Pick Your Colour</label>
+              <label className="config-label">{t.pickColourLabel}</label>
               <div className="color-swatches">
                 {AVATAR_COLORS.slice(0, 7).map((c) => (
                   <button
@@ -210,7 +225,7 @@ export default function PlayerView({
             </div>
 
             <button className="btn btn-primary btn-lg" type="submit">
-              Join Room
+              {t.joinRoomBtn}
             </button>
           </form>
         </div>
@@ -231,6 +246,8 @@ export default function PlayerView({
     !view?.isJudge &&
     (me?.tokens || 0) >= 1;
 
+  const resolvedOutcome = resolveOutcome(view?.lastOutcome, lang);
+
   return (
     <div className="phone-shell">
       {/* Sticky Top Header */}
@@ -247,7 +264,7 @@ export default function PlayerView({
               <span>🪙 {me.tokens}</span>
             </>
           )}
-          <button className="btn btn-sm" onClick={handleLeave} title="Leave room">
+          <button className="btn btn-sm" onClick={handleLeave} title={t.leaveRoomTitle}>
             <LogOut size={14} />
           </button>
         </div>
@@ -255,18 +272,18 @@ export default function PlayerView({
 
       {/* Connection Banner */}
       {status !== 'connected' && (
-        <div className="phone-card" style={{ borderColor: '#ffb800', textAlign: 'center' }}>
-          <strong style={{ color: '#ffb800' }}>
+        <div className="phone-card phone-card-ochre" style={{ textAlign: 'center' }}>
+          <strong className="text-ochre">
             {status === 'not_found'
-              ? `Room "${roomCode}" not found!`
-              : 'Connecting to main screen host...'}
+              ? t.roomNotFound(roomCode)
+              : t.connectingHost}
           </strong>
           <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
             <button className="btn btn-sm btn-gold" onClick={() => clientRef.current?.reconnect()}>
-              <RefreshCw size={14} /> Retry
+              <RefreshCw size={14} /> {t.retryBtn}
             </button>
             <button className="btn btn-sm" onClick={handleLeave}>
-              Change Room
+              {t.changeRoomBtn}
             </button>
           </div>
         </div>
@@ -275,13 +292,13 @@ export default function PlayerView({
       {/* LOBBY WAITING */}
       {view?.phase === PHASES.LOBBY && (
         <div className="phone-card" style={{ textAlign: 'center' }}>
-          <Disc3 size={44} color="#00e5a0" style={{ margin: '0 auto' }} />
-          <h2 style={{ margin: 0 }}>You're in Room {view.roomCode}!</h2>
-          <p style={{ margin: 0, color: '#94a3b8' }}>
-            Waiting for the host to start the game on the main screen. Keep your phone awake!
+          <Disc3 size={44} color="#2ec4b6" style={{ margin: '0 auto' }} />
+          <h2 style={{ margin: 0 }}>{t.inRoomTitle(view.roomCode)}</h2>
+          <p className="muted-copy" style={{ margin: 0 }}>
+            {t.waitingHostStart}
           </p>
-          <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
-            {view.players.length} player{view.players.length === 1 ? '' : 's'} connected
+          <div className="soft-copy" style={{ fontSize: '0.85rem' }}>
+            {t.playersConnectedCount(view.players.length)}
           </div>
         </div>
       )}
@@ -289,8 +306,8 @@ export default function PlayerView({
       {/* LOADING SONG */}
       {view?.phase === PHASES.LOADING_SONG && (
         <div className="phone-card" style={{ textAlign: 'center' }}>
-          <h3 style={{ margin: 0 }}>Cueing up Round {view.round}...</h3>
-          <p style={{ margin: 0, color: '#94a3b8' }}>Eyes on the main screen!</p>
+          <h3 style={{ margin: 0 }}>{t.cueingRound(view.round)}</h3>
+          <p className="muted-copy" style={{ margin: 0 }}>{t.eyesOnMainScreen}</p>
         </div>
       )}
 
@@ -299,9 +316,9 @@ export default function PlayerView({
         view.phase !== PHASES.LOBBY &&
         view.phase !== PHASES.LOADING_SONG &&
         view.phase !== PHASES.GAME_OVER && (
-          <div className="phone-card" style={{ borderColor: '#a855f7' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', color: '#d8b4fe', fontWeight: 800 }}>
-              <Scale size={18} /> YOU ARE THE JUDGE: DON'T SHOW YOUR SCREEN!
+          <div className="phone-card phone-card-ochre">
+            <div className="judge-banner-line">
+              <Scale size={18} /> {t.judgeBanner}
             </div>
 
             {(view.secretCard || view.revealedCard) && (
@@ -314,34 +331,34 @@ export default function PlayerView({
 
             {view.phase === PHASES.LISTENING && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                <div style={{ textAlign: 'center', fontSize: '0.9rem', color: '#cbd5e1' }}>
-                  Score <strong>{view.activePlayerName}</strong>'s guess:
+                <div className="soft-copy" style={{ textAlign: 'center', fontSize: '0.92rem' }}>
+                  {t.scoreGuessPrompt(view.activePlayerName)}
                 </div>
                 <button
                   className="btn btn-mint btn-lg"
                   onClick={() => send('JUDGE_DECISION', { decision: 'right' })}
                 >
-                  <Check size={20} /> Right (Title OR Artist)
+                  <Check size={20} /> {t.judgeRightBtn}
                 </button>
                 <button
                   className="btn btn-gold btn-lg"
                   onClick={() => send('JUDGE_DECISION', { decision: 'token' })}
                 >
-                  <Star size={20} /> Right + Token (Both / Exact Year)
+                  <Star size={20} /> {t.judgeRightTokenBtn}
                 </button>
                 <button
                   className="btn btn-danger btn-lg"
                   onClick={() => send('JUDGE_DECISION', { decision: 'wrong' })}
                 >
-                  <X size={20} /> Wrong
+                  <X size={20} /> {t.judgeWrongBtn}
                 </button>
               </div>
             )}
 
             {view.phase === PHASES.PLACING && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                <p style={{ textAlign: 'center', color: '#94a3b8', margin: 0 }}>
-                  Waiting for <strong>{view.activePlayerName}</strong> to place the card on their timeline...
+                <p className="muted-copy" style={{ textAlign: 'center', margin: 0 }}>
+                  {t.waitingActivePlace(view.activePlayerName)}
                 </p>
                 {view.config?.gameMode === 'traditional' && (
                   <button
@@ -350,9 +367,7 @@ export default function PlayerView({
                     onClick={() => send('AWARD_BONUS_TOKEN')}
                   >
                     <Star size={20} />
-                    {view.bonusAwardedThisTurn
-                      ? 'Bonus Token Awarded!'
-                      : 'Award +1 Token (Named Song + Artist)'}
+                    {view.bonusAwardedThisTurn ? t.bonusTokenAwarded : t.awardBonusTokenBtn}
                   </button>
                 )}
               </div>
@@ -360,15 +375,17 @@ export default function PlayerView({
 
             {view.phase === PHASES.STEAL_WINDOW && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                <p style={{ textAlign: 'center', color: '#ffb800', margin: 0, fontWeight: 700 }}>
-                  ⚡ {view.stealReason === 'TRADITIONAL_CHALLENGE' ? 'Challenge Window' : 'Steal Window'} open ({stealSecsLeft}s)...
+                <p className="text-ochre" style={{ textAlign: 'center', margin: 0, fontWeight: 700 }}>
+                  {view.stealReason === 'TRADITIONAL_CHALLENGE'
+                    ? t.challengeWindowOpen(stealSecsLeft)
+                    : t.stealWindowOpen(stealSecsLeft)}
                 </p>
                 {view.stealReason === 'TRADITIONAL_CHALLENGE' && (
                   <button
                     className="btn btn-primary"
                     onClick={() => send('SKIP_CHALLENGE_WINDOW')}
                   >
-                    No Challenge, Reveal Now
+                    {t.noChallengeRevealBtn}
                   </button>
                 )}
               </div>
@@ -376,33 +393,33 @@ export default function PlayerView({
 
             {view.phase === PHASES.STEAL_JUDGING && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                <div style={{ textAlign: 'center', fontSize: '0.95rem', color: '#ffb800', fontWeight: 700 }}>
-                  ⚡ {view.stealerName} buzzed in! Did they get Title or Artist?
+                <div className="text-ochre" style={{ textAlign: 'center', fontSize: '0.95rem', fontWeight: 700 }}>
+                  {t.stealerBuzzedJudgePrompt(view.stealerName)}
                 </div>
                 <button
                   className="btn btn-mint btn-lg"
                   onClick={() => send('STEAL_JUDGE_DECISION', { decision: 'right' })}
                 >
-                  <Check size={20} /> Stealer Got It!
+                  <Check size={20} /> {t.stealerGotItBtn}
                 </button>
                 <button
                   className="btn btn-danger btn-lg"
                   onClick={() => send('STEAL_JUDGE_DECISION', { decision: 'wrong' })}
                 >
-                  <X size={20} /> Stealer Wrong
+                  <X size={20} /> {t.stealerWrongBtn}
                 </button>
               </div>
             )}
 
             {view.phase === PHASES.STEAL_PLACING && (
-              <p style={{ textAlign: 'center', color: '#ffb800', margin: 0 }}>
-                Waiting for <strong>{view.stealerName}</strong> to place the stolen card...
+              <p className="text-ochre" style={{ textAlign: 'center', margin: 0 }}>
+                {t.waitingStealerPlace(view.stealerName)}
               </p>
             )}
 
             {view.phase === PHASES.REVEAL && (
               <button className="btn btn-primary btn-lg" onClick={() => send('NEXT_TURN')}>
-                Next Turn <ArrowRight size={20} />
+                {t.nextTurnBtn} <ArrowRight size={20} />
               </button>
             )}
           </div>
@@ -410,13 +427,13 @@ export default function PlayerView({
 
       {/* ================= ACTIVE PLAYER: LISTENING ================= */}
       {view?.isActive && view.phase === PHASES.LISTENING && (
-        <div className="phone-card" style={{ borderColor: '#ff2d78', textAlign: 'center' }}>
+        <div className="phone-card phone-card-ochre" style={{ textAlign: 'center' }}>
           <div className="pill pill-active" style={{ alignSelf: 'center' }}>
-            YOUR TURN
+            {t.yourTurnPill}
           </div>
-          <h2 style={{ margin: 0 }}>🎧 Listen & Guess Aloud!</h2>
-          <p style={{ margin: 0, color: '#94a3b8' }}>
-            Name the <strong>Song Title</strong> or <strong>Artist</strong> to place the card. Get <strong>both</strong> (or exact year) for a bonus token!
+          <h2 style={{ margin: 0 }}>{t.listenGuessTitle}</h2>
+          <p className="muted-copy" style={{ margin: 0 }}>
+            {t.listenGuessDesc}
           </p>
 
           <button
@@ -424,21 +441,21 @@ export default function PlayerView({
             disabled={(me?.tokens || 0) < 1}
             onClick={() => send('SKIP_SONG')}
           >
-            <SkipForward size={18} /> Skip / Redraw Song (1 🪙)
+            <SkipForward size={18} /> {t.skipRedrawTokenBtn}
           </button>
         </div>
       )}
 
       {/* ================= PLACEMENT UI (ACTIVE OR STEALER) ================= */}
       {isPlacing && (
-        <div className="phone-card" style={{ borderColor: '#00e5a0' }}>
+        <div className="phone-card phone-card-mint">
           <h2 style={{ margin: 0, textAlign: 'center' }}>
-            {view.isStealer ? '⚡ Place the Stolen Card!' : '🎯 Place Card in Your Timeline!'}
+            {view.isStealer ? t.placeStolenCardTitle : t.placeCardTitle}
           </h2>
-          <p style={{ margin: 0, textAlign: 'center', color: '#94a3b8', fontSize: '0.9rem' }}>
+          <p className="muted-copy" style={{ margin: 0, textAlign: 'center', fontSize: '0.9rem' }}>
             {view.config?.gameMode === 'traditional' && !view.isStealer
-              ? 'Listen & tap where this song belongs in time. Say Song + Artist aloud for a Bonus Token!'
-              : 'Tap where this song belongs chronologically. Same-year ties count either way!'}
+              ? t.classicPlacePhoneDesc
+              : t.andiaPlacePhoneDesc}
           </p>
 
           {view.config?.gameMode === 'traditional' && !view.isStealer && (
@@ -447,7 +464,7 @@ export default function PlayerView({
               disabled={(me?.tokens || 0) < 1}
               onClick={() => send('SKIP_SONG')}
             >
-              <SkipForward size={16} /> Skip / Redraw Song (1 🪙)
+              <SkipForward size={16} /> {t.skipRedrawTokenBtn}
             </button>
           )}
 
@@ -457,7 +474,7 @@ export default function PlayerView({
               onClick={() => handleSelectSlot(0)}
             >
               <Plus size={16} />
-              {myTimeline.length === 0 ? 'Place First Card Here' : `Before ${myTimeline[0].year}`}
+              {myTimeline.length === 0 ? t.placeFirstCard : t.beforeYear(myTimeline[0].year)}
             </button>
 
             {myTimeline.map((card, idx) => (
@@ -468,7 +485,7 @@ export default function PlayerView({
                     <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {card.title}
                     </div>
-                    <div style={{ fontSize: '0.82rem', color: '#94a3b8' }}>{card.artist}</div>
+                    <div className="muted-copy" style={{ fontSize: '0.82rem' }}>{card.artist}</div>
                   </div>
                 </div>
 
@@ -478,8 +495,8 @@ export default function PlayerView({
                 >
                   <Plus size={16} />
                   {idx === myTimeline.length - 1
-                    ? `After ${card.year}`
-                    : `Between ${card.year} & ${myTimeline[idx + 1].year}`}
+                    ? t.afterYear(card.year)
+                    : t.betweenYears(card.year, myTimeline[idx + 1].year)}
                 </button>
               </React.Fragment>
             ))}
@@ -492,7 +509,7 @@ export default function PlayerView({
               disabled={selectedSlot === null}
               onClick={handleConfirmSlot}
             >
-              <Check size={20} /> Lock In Placement
+              <Check size={20} /> {t.lockInPlacementBtn}
             </button>
           </div>
         </div>
@@ -500,30 +517,30 @@ export default function PlayerView({
 
       {/* ================= STEAL BUZZER (OTHER PLAYERS) ================= */}
       {view?.phase === PHASES.STEAL_WINDOW && !view.isJudge && (
-        <div className="phone-card" style={{ borderColor: '#ffb800', textAlign: 'center' }}>
+        <div className="phone-card phone-card-ochre" style={{ textAlign: 'center' }}>
           {view.isActive ? (
-            <p style={{ margin: 0, color: '#94a3b8' }}>
-              Others have {stealSecsLeft}s to buzz in and steal!
+            <p className="muted-copy" style={{ margin: 0 }}>
+              {t.othersStealWait(stealSecsLeft)}
             </p>
           ) : canStealNow ? (
             <>
-              <div style={{ fontWeight: 800, color: '#ffb800' }}>
-                {stealSecsLeft}s LEFT. FIRST TO TAP STEALS!
+              <div className="text-ochre" style={{ fontWeight: 800 }}>
+                {t.firstToTapSteals(stealSecsLeft)}
               </div>
               <button className="steal-buzzer" onClick={() => send('STEAL_BUZZ')}>
-                <Zap size={26} style={{ verticalAlign: 'middle' }} /> STEAL! (1 🪙)
+                <Zap size={26} style={{ verticalAlign: 'middle' }} /> {t.stealBuzzerBtn}
               </button>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#cbd5e1' }}>
+              <p className="soft-copy" style={{ margin: 0, fontSize: '0.85rem' }}>
                 {view.stealReason === 'TRADITIONAL_CHALLENGE'
-                  ? `Think ${view.activePlayerName} placed it wrong? Buzz in to place it on YOUR timeline!`
+                  ? t.stealChallengeHint(view.activePlayerName)
                   : view.stealReason === 'ORDER_WRONG'
-                    ? 'You will jump straight to placing it on your timeline!'
-                    : 'Guess Song/Artist aloud for the Judge, then place it!'}
+                    ? t.stealOrderHint
+                    : t.stealSongHint}
               </p>
             </>
           ) : (
-            <p style={{ margin: 0, color: '#94a3b8' }}>
-              Steal Window open ({stealSecsLeft}s). You need at least 1 🪙 token to steal.
+            <p className="muted-copy" style={{ margin: 0 }}>
+              {t.needTokenToSteal(stealSecsLeft)}
             </p>
           )}
         </div>
@@ -531,10 +548,10 @@ export default function PlayerView({
 
       {/* ================= STEALER: GUESSING ALOUD ================= */}
       {view?.phase === PHASES.STEAL_JUDGING && view.isStealer && (
-        <div className="phone-card" style={{ borderColor: '#ffb800', textAlign: 'center' }}>
-          <h2 style={{ margin: 0, color: '#ffb800' }}>⚡ YOU BUZZED IN!</h2>
-          <p style={{ margin: 0, color: '#cbd5e1' }}>
-            Say the <strong>Song Title</strong> or <strong>Artist</strong> aloud now! Judge ({view.judgePlayerName}) will approve.
+        <div className="phone-card phone-card-ochre" style={{ textAlign: 'center' }}>
+          <h2 className="text-ochre" style={{ margin: 0 }}>{t.youBuzzedInTitle}</h2>
+          <p className="soft-copy" style={{ margin: 0 }}>
+            {t.youBuzzedInDesc(view.judgePlayerName)}
           </p>
         </div>
       )}
@@ -552,26 +569,26 @@ export default function PlayerView({
           <div className="phone-card" style={{ textAlign: 'center' }}>
             {view.phase === PHASES.REVEAL && view.revealedCard ? (
               <>
-                <div style={{ fontWeight: 800, color: '#00e5a0' }}>{view.lastOutcome?.message}</div>
-                <div className="judge-secret" style={{ borderColor: '#ffb800' }}>
+                <div className="text-mint" style={{ fontWeight: 800 }}>{resolvedOutcome.message}</div>
+                <div className="judge-secret">
                   <div className="secret-year">{view.revealedCard.year}</div>
                   <div className="secret-title">{view.revealedCard.title}</div>
                   <div className="secret-artist">{view.revealedCard.artist}</div>
                 </div>
-                <p style={{ margin: 0, color: '#94a3b8', fontSize: '0.88rem' }}>
-                  Waiting for next turn...
+                <p className="muted-copy" style={{ margin: 0, fontSize: '0.88rem' }}>
+                  {t.waitingNextTurn}
                 </p>
               </>
             ) : (
               <>
                 <h3 style={{ margin: 0 }}>
-                  {view.phase === PHASES.LISTENING && `🎧 ${view.activePlayerName} is guessing...`}
-                  {view.phase === PHASES.PLACING && `🎯 ${view.activePlayerName} is placing their card...`}
-                  {view.phase === PHASES.STEAL_JUDGING && `⚡ ${view.stealerName} buzzed in!`}
-                  {view.phase === PHASES.STEAL_PLACING && `⚡ ${view.stealerName} is placing the stolen card...`}
+                  {view.phase === PHASES.LISTENING && t.specListening(view.activePlayerName)}
+                  {view.phase === PHASES.PLACING && t.specPlacing(view.activePlayerName)}
+                  {view.phase === PHASES.STEAL_JUDGING && t.specStealJudging(view.stealerName)}
+                  {view.phase === PHASES.STEAL_PLACING && t.specStealPlacing(view.stealerName)}
                 </h3>
-                <p style={{ margin: 0, color: '#94a3b8', fontSize: '0.9rem' }}>
-                  Listen closely. If they miss, you can buzz in with 1 🪙 to steal!
+                <p className="muted-copy" style={{ margin: 0, fontSize: '0.9rem' }}>
+                  {t.specListenHint}
                 </p>
               </>
             )}
@@ -580,14 +597,14 @@ export default function PlayerView({
 
       {/* ================= GAME OVER ================= */}
       {view?.phase === PHASES.GAME_OVER && (
-        <div className="phone-card" style={{ borderColor: '#ffb800', textAlign: 'center' }}>
-          <Trophy size={48} color="#ffb800" style={{ margin: '0 auto' }} />
+        <div className="phone-card phone-card-ochre" style={{ textAlign: 'center' }}>
+          <Trophy size={48} color="#e59f3c" style={{ margin: '0 auto' }} />
           <h2 style={{ margin: 0 }}>
             {view.winnerId === me?.id
-              ? 'YOU WON!'
-              : `${view.players.find((p) => p.id === view.winnerId)?.name || 'Winner'} Wins!`}
+              ? t.youWonTitle
+              : t.otherWonTitle(view.players.find((p) => p.id === view.winnerId)?.name || '')}
           </h2>
-          <p style={{ margin: 0, color: '#94a3b8' }}>Check the main screen for the full timelines!</p>
+          <p className="muted-copy" style={{ margin: 0 }}>{t.checkMainScreenTimelines}</p>
         </div>
       )}
 
@@ -595,7 +612,7 @@ export default function PlayerView({
       {view && view.phase !== PHASES.LOBBY && !isPlacing && myTimeline.length > 0 && (
         <div className="phone-card">
           <span className="config-label" style={{ margin: 0 }}>
-            Your Timeline ({myTimeline.length}/{view.config.cardsToWin})
+            {t.yourTimelineTitle(myTimeline.length, view.config.cardsToWin)}
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
             {myTimeline.map((card, i) => (
@@ -605,7 +622,7 @@ export default function PlayerView({
                   <div style={{ fontWeight: 700, fontSize: '0.92rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {card.title}
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>{card.artist}</div>
+                  <div className="muted-copy" style={{ fontSize: '0.78rem' }}>{card.artist}</div>
                 </div>
               </div>
             ))}
