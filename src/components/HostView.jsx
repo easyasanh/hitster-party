@@ -1725,7 +1725,18 @@ export default function HostView({
                     <button
                       className="btn"
                       disabled={state.audioState.loading || state.phase === PHASES.LOADING_SONG}
-                      onClick={() => audioRef.current?.replay().catch(() => {})}
+                      onClick={async () => {
+                        try {
+                          await audioRef.current?.replay();
+                        } catch {
+                          if (state.currentCard && audioRef.current) {
+                            try {
+                              await audioRef.current.loadTrack(state.currentCard);
+                              await audioRef.current.play();
+                            } catch {}
+                          }
+                        }
+                      }}
                       title={t.replayTitle}
                     >
                       <RotateCcw size={17} />

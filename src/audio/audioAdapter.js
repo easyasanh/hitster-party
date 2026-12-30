@@ -185,6 +185,7 @@ export class ITunesAudioProvider {
   async loadTrack(song) {
     this.stop();
     const previewUrl = await fetchItunesPreviewUrl(song);
+    this.lastPreviewUrl = previewUrl;
     this.audio.src = previewUrl;
     this.audio.currentTime = 0;
 
@@ -215,21 +216,45 @@ export class ITunesAudioProvider {
   }
 
   async play() {
-    if (!this.audio.src) return;
-    if (this.audio.ended) {
-      this.audio.currentTime = 0;
+    if (!this.audio.src && !this.lastPreviewUrl) return;
+    if (this.audio.ended || !this.audio.src) {
+      await this.replay();
+      return;
     }
     await this.audio.play();
+    this._emitState();
   }
 
   pause() {
     this.audio.pause();
+    this._emitState();
   }
 
   async replay() {
-    if (!this.audio.src) return;
-    this.audio.currentTime = 0;
-    await this.audio.play();
+    const src = this.audio.src || this.lastPreviewUrl;
+    if (!src) return;
+    this.audio.pause();
+    if (this.audio.src !== src) {
+      this.audio.src = src;
+    }
+    if (this.audio.ended || this.audio.readyState < 2) {
+      this.audio.load();
+    } else {
+      try {
+        this.audio.currentTime = 0;
+      } catch {
+        this.audio.load();
+      }
+    }
+    this.listeners.onProgress?.({ currentTime: 0, duration: this.audio.duration || 30, progress: 0 });
+    try {
+      await this.audio.play();
+    } catch {
+      this.audio.src = src;
+      this.audio.load();
+      await this.audio.play();
+    }
+    this._emitState();
   }
 
   async skipForward() {
@@ -484,6 +509,21 @@ export class SpotifyAudioProvider {
 
   async replay() {
     if (!this.currentTrackUri) return;
+    await this._ensurePlayer();
+    if (this.startedCurrentTrack && this.player) {
+      try {
+        await this.player.seek(0);
+        await this.player.resume();
+        this.listeners.onProgress?.({
+          currentTime: 0,
+          duration: (this.lastDurationMs || 1) / 1000,
+          progress: 0,
+        });
+        return;
+      } catch {
+        // Fall back to fresh play request below
+      }
+    }
     this.startedCurrentTrack = false;
     await this.play();
   }
