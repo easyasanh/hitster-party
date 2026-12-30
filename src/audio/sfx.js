@@ -9,7 +9,7 @@ class SoundFX {
   _ensureCtx() {
     if (!this.enabled) return null;
     if (!this.ctx && typeof window !== 'undefined') {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const AudioCtx = null; // sound effects disabled
       if (AudioCtx) this.ctx = new AudioCtx();
     }
     if (this.ctx && this.ctx.state === 'suspended') {

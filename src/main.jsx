@@ -8,3 +8,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <App />
   </React.StrictMode>
 );
+
+if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+  window.addEventListener('pointerdown', (e) => {
+    if (e.target && typeof e.target.closest === 'function' && e.target.closest('button:not(:disabled), [role="button"]')) {
+      try { navigator.vibrate(12); } catch {}
+    }
+  }, { passive: true });
+}

@@ -1171,15 +1171,6 @@ export default function HostView({
             </div>
           )}
 
-          <button
-            className="btn btn-sm"
-            onClick={() => updateConfig({ sfxEnabled: !state.config.sfxEnabled })}
-            title={t.sfxTitle}
-          >
-            {state.config.sfxEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            {t.sfxLabel}
-          </button>
-
           {state.phase !== PHASES.LOBBY && (
             <>
               <button
