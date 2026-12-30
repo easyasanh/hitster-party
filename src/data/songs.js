@@ -506,7 +506,7 @@ const RAW_SONGS = [
   ['Cheap Thrills', 'Sia', 2016, 'Pop'],
   ['All of Me', 'John Legend', 2013, 'R&B/Soul'],
   ['Havana', 'Camila Cabello', 2017, 'Pop'],
-  ['Senorita', 'Shawn Mendes & Camila Cabello', 2019, 'Pop'],
+  ['Señorita', 'Shawn Mendes & Camila Cabello', 2019, 'Pop'],
   ['Truth Hurts', 'Lizzo', 2017, 'Pop'],
   ['Good as Hell', 'Lizzo', 2016, 'Pop'],
   ['Sunflower', 'Post Malone & Swae Lee', 2018, 'Hip-Hop'],

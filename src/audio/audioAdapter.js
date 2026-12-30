@@ -4,33 +4,95 @@ import { getValidSpotifyAccessToken } from './spotifyAuth';
 const previewCache = new Map();
 const spotifyUriCache = new Map();
 
+function stripAccents(str) {
+  return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 function normalize(str) {
-  return (str || '')
+  return stripAccents(str)
     .toLowerCase()
-    .replace(/\(.*?\)/g, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[^a-z0-9\s]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function scoreTrackMatch(song, candidateTitle, candidateArtist, extraRaw = '') {
-  const primaryArtist = song.artist.split(/feat\.|&|,/i)[0].trim();
+function normalizeFull(str) {
+  return stripAccents(str)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const HARD_REJECT_RE =
+  /\b(karaoke|tribute|cover|made famous|originally performed|in the style of|soundalike|kidz bop|lullaby|music box|instrumental|backing track|arr\.|arranged for|piano version|guitar version|violin|cello|orchestral|symphony|ringtone|8-bit|chiptune)\b/i;
+
+const VARIANT_PENALTY_RE =
+  /\b(live|tiny desk|unplugged|sessions?|tour|concert|acoustic|stripped|a\s*cappella|acapella|remix|club mix|extended|dub mix|sped up|slowed|reverb|nightcore|8d|lo-?fi|mashup|medley|demo|commentary|interview|symphonic|bossa nova|jazz version|metal version|rock version|dance mix|megamix|workout|fitness)\b/i;
+
+function scoreTrackMatch(song, candidateTitle, candidateArtist, extraRaw = '', releaseYear = null, popularity = 0) {
+  const primaryArtist = song.artist.split(/feat\.|ft\.|&|,|\bx\b/i)[0].trim();
   const normTitle = normalize(song.title);
-  const normArtist = normalize(primaryArtist);
+  const normArtist = normalizeFull(primaryArtist);
+  const fullSongArtist = normalizeFull(song.artist);
   const t = normalize(candidateTitle);
-  const a = normalize(candidateArtist);
+  const tFull = normalizeFull(candidateTitle);
+  const a = normalizeFull(candidateArtist);
 
   let score = 0;
-  if (t === normTitle) score += 50;
-  else if (t.includes(normTitle) || normTitle.includes(t)) score += 25;
 
-  if (a === normArtist) score += 50;
-  else if (a.includes(normArtist) || normArtist.includes(a)) score += 25;
-
-  const rawLower = `${candidateTitle} ${candidateArtist} ${extraRaw}`.toLowerCase();
-  if (/karaoke|tribute|cover|made famous|instrumental|acoustic|live at|remix/.test(rawLower)) {
+  // Title matching
+  if (t === normTitle) {
+    score += 60;
+    // Clean studio title bonus (no extra parenthetical/bracketed version tags)
+    if (tFull === normTitle) score += 20;
+  } else if (t.startsWith(normTitle) || normTitle.startsWith(t)) {
+    score += 35;
+  } else if (t.includes(normTitle) || normTitle.includes(t)) {
+    score += 20;
+  } else {
     score -= 40;
   }
+
+  // Artist matching
+  if (a === fullSongArtist || a === normArtist) {
+    score += 60;
+  } else if (a.includes(normArtist) || normArtist.includes(a)) {
+    score += 40;
+  } else {
+    score -= 90;
+  }
+
+  // Strip words that legitimately belong to the song's own title (e.g. "Live Forever", "Acoustic")
+  const titleWords = new Set(normTitle.split(' ').filter((w) => w.length >= 3));
+  const variantInspect = stripAccents(`${candidateTitle} ${extraRaw}`)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((tok) => !titleWords.has(tok.replace(/[^a-z0-9]/g, '')))
+    .join(' ');
+
+  if (HARD_REJECT_RE.test(variantInspect) || HARD_REJECT_RE.test(candidateArtist || '')) {
+    score -= 100;
+  }
+  if (VARIANT_PENALTY_RE.test(variantInspect)) {
+    score -= 75;
+  }
+
+  // Release year proximity bonus (strongly favors original studio release over later live tours)
+  if (Number.isFinite(releaseYear) && Number.isFinite(song.year)) {
+    const diff = Math.abs(releaseYear - song.year);
+    if (diff <= 1) score += 25;
+    else if (diff <= 2) score += 12;
+    else if (diff >= 5) score -= 8;
+  }
+
+  // Popularity tie-breaker (Spotify)
+  if (Number.isFinite(popularity) && popularity > 0) {
+    score += popularity * 0.2;
+  }
+
   return score;
 }
 
@@ -39,9 +101,9 @@ async function fetchItunesPreviewUrl(song) {
     return previewCache.get(song.id);
   }
 
-  const primaryArtist = song.artist.split(/feat\.|&|,/i)[0].trim();
+  const primaryArtist = song.artist.split(/feat\.|ft\.|&|,|\bx\b/i)[0].trim();
   const query = `${song.title} ${primaryArtist}`;
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=10`;
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=15`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
@@ -60,7 +122,14 @@ async function fetchItunesPreviewUrl(song) {
     let bestScore = -999;
 
     for (const item of results) {
-      const score = scoreTrackMatch(song, item.trackName, item.artistName, item.collectionName || '');
+      const relYear = item.releaseDate ? Number(String(item.releaseDate).slice(0, 4)) : null;
+      const score = scoreTrackMatch(
+        song,
+        item.trackName,
+        item.artistName,
+        item.collectionName || '',
+        relYear
+      );
       if (score > bestScore) {
         bestScore = score;
         best = item;
@@ -212,7 +281,7 @@ async function fetchSpotifyTrackUri(song, accessToken) {
 
   const primaryArtist = song.artist.split(/feat\.|&|,/i)[0].trim();
   const query = `${song.title} ${primaryArtist}`;
-  const url = `https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track&limit=8`;
+  const url = `https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track&limit=12`;
 
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -227,7 +296,15 @@ async function fetchSpotifyTrackUri(song, accessToken) {
 
   for (const item of items) {
     const artistNames = (item.artists || []).map((a) => a.name).join(' ');
-    const score = scoreTrackMatch(song, item.name, artistNames, item.album?.name || '');
+    const relYear = item.album?.release_date ? Number(String(item.album.release_date).slice(0, 4)) : null;
+    const score = scoreTrackMatch(
+      song,
+      item.name,
+      artistNames,
+      item.album?.name || '',
+      relYear,
+      item.popularity || 0
+    );
     if (score > bestScore) {
       bestScore = score;
       best = item;
