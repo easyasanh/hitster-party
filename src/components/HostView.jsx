@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Disc3,
@@ -136,21 +136,57 @@ export default function HostView({
       : '';
 
   // Load settings passed from Boardroom Arcade Lobby if present
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const autoStartedRef = useRef(false);
+  const expectedPlayers = useMemo(() => {
+    if (typeof window === 'undefined') return 0;
+    return Number(new URLSearchParams(window.location.search).get('expected')) || 0;
+  }, []);
+
   useEffect(() => {
-    if (!initialRoomCode) return;
-    loadLobbyLaunchSettings(initialRoomCode).then((settings) => {
-      if (!settings) return;
-      setState((prev) => ({
-        ...prev,
-        config: {
-          ...prev.config,
-          ...(settings.gameMode ? { gameMode: settings.gameMode } : {}),
-          ...(settings.winTarget ? { cardsToWin: Number(settings.winTarget) } : {}),
-          ...(settings.audioSource ? { audioSource: settings.audioSource } : {}),
-        },
-      }));
-    });
+    if (!initialRoomCode) {
+      setSettingsLoaded(true);
+      return;
+    }
+    loadLobbyLaunchSettings(initialRoomCode)
+      .then((settings) => {
+        if (settings) {
+          setState((prev) => ({
+            ...prev,
+            config: {
+              ...prev.config,
+              ...(settings.gameMode ? { gameMode: settings.gameMode } : {}),
+              ...(settings.winTarget ? { cardsToWin: Number(settings.winTarget) } : {}),
+              ...(settings.audioSource ? { audioSource: settings.audioSource } : {}),
+              ...(Array.isArray(settings.decades) && settings.decades.length > 0
+                ? { decades: settings.decades }
+                : {}),
+              ...(Array.isArray(settings.genres) && settings.genres.length > 0
+                ? { genres: settings.genres }
+                : {}),
+            },
+          }));
+        }
+        setSettingsLoaded(true);
+      })
+      .catch(() => setSettingsLoaded(true));
   }, [initialRoomCode]);
+
+  // Auto-start when embedded from Lobby (unless Spotify Premium still needs login)
+  useEffect(() => {
+    if (!embedded || !settingsLoaded || autoStartedRef.current || state.phase !== PHASES.LOBBY) return undefined;
+    if (state.config.audioSource === 'spotify' && !spotifyConnected) return undefined;
+    const minNeeded = Math.max(2, expectedPlayers);
+    if (state.players.length < minNeeded) return undefined;
+    const timer = setTimeout(() => {
+      if (autoStartedRef.current || stateRef.current.phase !== PHASES.LOBBY) return;
+      if (stateRef.current.config.audioSource === 'spotify' && !spotifyConnected) return;
+      autoStartedRef.current = true;
+      matchSeqRef.current += 1;
+      setState((prev) => startNewGame(prev));
+    }, 850);
+    return () => clearTimeout(timer);
+  }, [embedded, settingsLoaded, expectedPlayers, state.phase, state.players.length, state.config.audioSource, spotifyConnected]);
 
   // Trophy Board Wiring: post HARIZ_AWARD_POINTS exactly once per completed match
   useEffect(() => {
@@ -1187,7 +1223,10 @@ export default function HostView({
 
       {/* LOBBY VIEW */}
       {state.phase === PHASES.LOBBY ? (
-        <div className={`lobby-grid ${embedded ? 'lobby-grid-embedded' : ''}`}>
+        <div
+          className={`lobby-grid ${embedded ? 'lobby-grid-embedded' : ''}`}
+          style={embedded ? { gridTemplateColumns: '1fr', maxWidth: 680, margin: '0 auto', width: '100%' } : undefined}
+        >
           {/* Left: Players (+ QR when standalone) */}
           <div className="panel panel-roster">
             <h3>
@@ -1241,6 +1280,16 @@ export default function HostView({
               )}
             </div>
 
+            {embedded && state.config.audioSource === 'spotify' && !spotifyConnected && (
+              <div className="spotify-box" style={{ marginBottom: 10 }}>
+                <span className="spotify-prompt-text">{t.spotifyPrompt}</span>
+                <button className="btn btn-sm btn-mint" onClick={handleConnectSpotify}>
+                  <Music2 size={15} /> {t.spotifyConnectBtn}
+                </button>
+                {localSpotifyNotice && <div className="spotify-notice">{localSpotifyNotice}</div>}
+              </div>
+            )}
+
             <button
               className="btn btn-primary btn-lg"
               style={{ width: '100%' }}
@@ -1259,7 +1308,8 @@ export default function HostView({
             </button>
           </div>
 
-          {/* Right: Game Configuration */}
+          {/* Right: Game Configuration (standalone only; Lobby already configures settings when embedded) */}
+          {!embedded && (
           <div className="panel panel-settings">
             <h3>
               <Settings size={20} color="#e59f3c" /> {t.settingsTitle}
@@ -1402,6 +1452,7 @@ export default function HostView({
               </div>
             </div>
           </div>
+          )}
         </div>
       ) : (
         /* ACTIVE MAIN SCREEN GAME BOARD */
