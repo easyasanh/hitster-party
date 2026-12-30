@@ -394,7 +394,6 @@ const RAW_SONGS = [
   ['Hot N Cold', 'Katy Perry', 2008, 'Pop'],
   ['Tik Tok', 'Kesha', 2009, 'Pop'],
   ['Fireflies', 'Owl City', 2009, 'Pop'],
-  ['Hey There Delilah', 'Plain White T\'s', 2006, 'Pop'],
   ['I\'m Yours', 'Jason Mraz', 2008, 'Pop'],
   ['Welcome to the Black Parade', 'My Chemical Romance', 2006, 'Rock'],
   ['Sugar, We\'re Goin Down', 'Fall Out Boy', 2005, 'Rock'],
