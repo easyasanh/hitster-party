@@ -158,6 +158,7 @@ export default function HostView({
               ...(settings.gameMode ? { gameMode: settings.gameMode } : {}),
               ...(settings.winTarget ? { cardsToWin: Number(settings.winTarget) } : {}),
               ...(settings.audioSource ? { audioSource: settings.audioSource } : {}),
+              ...(settings.themePack ? { themePack: settings.themePack } : {}),
               ...(Array.isArray(settings.decades) && settings.decades.length > 0
                 ? { decades: settings.decades }
                 : {}),

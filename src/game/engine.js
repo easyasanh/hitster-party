@@ -33,6 +33,7 @@ export const DEFAULT_CONFIG = {
   stealSeconds: 10,
   decades: [...DECADES],
   genres: [...GENRES],
+  themePack: 'all',
   sfxEnabled: true,
 };
 
@@ -111,12 +112,12 @@ export function drawNextCard(state) {
 
   if (deck.length === 0) {
     // First try unused songs in this game, respecting persistent cooldown order
-    let fresh = getFilteredDeck(state.config.decades, state.config.genres, usedSongIds);
+    let fresh = getFilteredDeck(state.config.decades, state.config.genres, usedSongIds, state.config.themePack);
     if (fresh.length === 0) {
       // Every song in the filter has been played this game: reset game used list,
       // but STILL order by persistent cooldown (oldest-played first) so recent songs don't repeat!
       usedSongIds = [];
-      fresh = getFilteredDeck(state.config.decades, state.config.genres);
+      fresh = getFilteredDeck(state.config.decades, state.config.genres, [], state.config.themePack);
     }
     deck = fresh;
   }
@@ -130,7 +131,7 @@ export function drawNextCard(state) {
 }
 
 export function startNewGame(state) {
-  const deck = getFilteredDeck(state.config.decades, state.config.genres);
+  const deck = getFilteredDeck(state.config.decades, state.config.genres, [], state.config.themePack);
   const usedSongIds = [];
 
   const players = state.players.map((p) => {

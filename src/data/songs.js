@@ -1187,9 +1187,57 @@ function dedupeKey(title, artist) {
 }
 
 const seenKeys = new Set();
+const FRENCH_BONUS_SONGS = [
+  ['La Vie en rose', 'Édith Piaf', 1947, 'Pop', 'french'],
+  ['Non, je ne regrette rien', 'Édith Piaf', 1960, 'Pop', 'french'],
+  ['La Bohème', 'Charles Aznavour', 1965, 'Pop', 'french'],
+  ['Emmenez-moi', 'Charles Aznavour', 1967, 'Pop', 'french'],
+  ['Ne me quitte pas', 'Jacques Brel', 1959, 'Pop', 'french'],
+  ['Les Champs-Élysées', 'Joe Dassin', 1969, 'Pop', 'french'],
+  ['Comme d’habitude', 'Claude François', 1967, 'Pop', 'french'],
+  ['Alexandrie Alexandra', 'Claude François', 1978, 'Dance', 'french'],
+  ['Je t’aime… moi non plus', 'Serge Gainsbourg & Jane Birkin', 1969, 'Pop', 'french'],
+  ['Allumer le feu', 'Johnny Hallyday', 1998, 'Rock', 'french'],
+  ['Que je t’aime', 'Johnny Hallyday', 1969, 'Rock', 'french'],
+  ['Résiste', 'France Gall', 1981, 'Pop', 'french'],
+  ['Ella, elle l’a', 'France Gall', 1987, 'Pop', 'french'],
+  ['Quand la musique est bonne', 'Jean-Jacques Goldman', 1982, 'Pop', 'french'],
+  ['Je te donne', 'Jean-Jacques Goldman & Michael Jones', 1985, 'Pop', 'french'],
+  ['Envole-moi', 'Jean-Jacques Goldman', 1984, 'Pop', 'french'],
+  ['L’Aventurier', 'Indochine', 1982, 'Rock', 'french'],
+  ['J’ai demandé à la lune', 'Indochine', 2002, 'Rock', 'french'],
+  ['Ça (c’est vraiment toi)', 'Téléphone', 1982, 'Rock', 'french'],
+  ['Un autre monde', 'Téléphone', 1984, 'Rock', 'french'],
+  ['Désenchantée', 'Mylène Farmer', 1991, 'Dance', 'french'],
+  ['Pour que tu m’aimes encore', 'Céline Dion', 1995, 'Pop', 'french'],
+  ['J’t’emmène au vent', 'Louise Attaque', 1997, 'Indie/Alt', 'french'],
+  ['Joe le taxi', 'Vanessa Paradis', 1987, 'Pop', 'french'],
+  ['Moi... Lolita', 'Alizée', 2000, 'Pop', 'french'],
+  ['Je veux', 'Zaz', 2010, 'Pop', 'french'],
+  ['Alors on danse', 'Stromae', 2009, 'Dance', 'french'],
+  ['Papaoutai', 'Stromae', 2013, 'Dance', 'french'],
+  ['Formidable', 'Stromae', 2013, 'Pop', 'french'],
+  ['Tous les mêmes', 'Stromae', 2013, 'Pop', 'french'],
+  ['Dernière danse', 'Indila', 2013, 'Pop', 'french'],
+  ['Bella', 'GIMS', 2013, 'Hip-Hop', 'french'],
+  ['Sapés comme jamais', 'GIMS', 2015, 'Hip-Hop', 'french'],
+  ['Djadja', 'Aya Nakamura', 2018, 'Pop', 'french'],
+  ['Balance ton quoi', 'Angèle', 2019, 'Pop', 'french'],
+  ['Tout oublier', 'Angèle feat. Roméo Elvis', 2018, 'Pop', 'french'],
+  ['Basique', 'Orelsan', 2017, 'Hip-Hop', 'french'],
+  ['Avenir', 'Louane', 2014, 'Pop', 'french'],
+  ['Color Gitano', 'Kendji Girac', 2014, 'Pop', 'french'],
+  ['La Grenade', 'Clara Luciani', 2018, 'Indie/Alt', 'french'],
+];
+
+const UK_ARTIST_RE = /\b(Beatles|Rolling Stones|Queen|Oasis|Arctic Monkeys|Adele|Amy Winehouse|Spice Girls|Elton John|Coldplay|Blur|Robbie Williams|Ed Sheeran|Dua Lipa|Calvin Harris|David Bowie|George Michael|Wham!|Fleetwood Mac|Pulp|Stormzy|Sam Smith|Harry Styles|The Cure|The Smiths|Depeche Mode|Pet Shop Boys|Madness|Culture Club|Tears for Fears|Duran Duran|Dire Straits|Pink Floyd|Led Zeppelin|The Clash|Radiohead|Florence|Gorillaz|Human League|Spandau Ballet|Frankie Goes|Bronski Beat|Dead or Alive|New Order|Ozzy Osbourne|Billy Idol|The Police|Sting|Phil Collins|Genesis|Eurythmics|Kate Bush|Eric Clapton|Rod Stewart|The Who|The Kinks|Supertramp|Bee Gees|Elvis Costello|Sade|Seal|Jamiroquai|Prodigy|Chemical Brothers|Fatboy Slim|Muse|Keane|Snow Patrol|Kaiser Chiefs|Franz Ferdinand|Lily Allen|Jessie J|Ellie Goulding|Charli XCX|One Direction|Little Mix|Take That|Sugababes|Girls Aloud|Duffy|Leona Lewis|Bastille|Disclosure|Rudimental|Clean Bandit|Lewis Capaldi|Glass Animals|Rick Astley|Bonnie Tyler|Tom Jones|Dusty Springfield|Cilla Black|Bananarama|Soft Cell|Dexys|The Verve|Kylie Minogue)\b/i;
+
+const SOUNDTRACK_TITLE_RE = /\b(My Heart Will Go On|Eye of the Tiger|Let It Go|Shallow|Lose Yourself|Skyfall|Footloose|Stayin' Alive|Ghostbusters|Take My Breath Away|I Will Always Love You|Gangsta's Paradise|Danger Zone|Happy|Sunflower|The Power of Love|Time of My Life|Flashdance|Maniac|Purple Rain|Forget About Me|Kiss from a Rose|All Star|Can't Stop the Feeling|Thousand Miles|See You Again|A Whole New World|Circle of Life|Hakuna Matata|Mamma Mia|Dancing Queen|Bohemian Rhapsody|Mrs\. Robinson|Sound of Silence|Stand by Me|Unchained Melody|Live and Let Die|No Time to Die|Writing's on the Wall|GoldenEye|Decode|Supermassive Black Hole|What Was I Made For|Dance the Night|I'm Just Ken|We Don't Talk About Bruno|Surface Pressure|City of Stars|This Is Me|Never Enough|Rewrite the Stars|Holding Out for a Hero|Fame|Grease|You're the One That I Want|Summer Nights|Jai Ho|9 to 5|Arthur's Theme|Against All Odds|Flash|Princes of the Universe|Who Wants to Live Forever)\b/i;
+
 export const SONGS = [];
 
-for (const [title, artist, year, genre] of RAW_SONGS) {
+for (const row of [...RAW_SONGS, ...FRENCH_BONUS_SONGS]) {
+  const [title, artist, year, genre, packOnly] = row;
   const key = dedupeKey(title, artist);
   if (seenKeys.has(key)) continue;
   seenKeys.add(key);
@@ -1201,6 +1249,7 @@ for (const [title, artist, year, genre] of RAW_SONGS) {
     year,
     genre,
     decade: `${decadeNum}s`,
+    packOnly: packOnly || null,
   });
 }
 
@@ -1245,13 +1294,40 @@ export function shuffle(arr) {
  * 2. Songs in recent play history come AFTER all fresh songs, ordered oldest-played first
  *    so the same song never comes up twice in quick succession (even across new games).
  */
-export function getFilteredDeck(selectedDecades, selectedGenres, excludeIds = []) {
-  const filtered = SONGS.filter(
-    (s) =>
-      (!selectedDecades?.length || selectedDecades.includes(s.decade)) &&
-      (!selectedGenres?.length || selectedGenres.includes(s.genre))
-  );
-  const pool = filtered.length > 0 ? filtered : SONGS;
+export function getFilteredDeck(selectedDecades, selectedGenres, excludeIds = [], themePack = 'all') {
+  const pack = themePack || 'all';
+  let filtered;
+
+  if (pack === 'french') {
+    filtered = SONGS.filter(
+      (s) => s.packOnly === 'french' || /\b(Daft Punk|Stromae|Céline Dion|Edith Piaf|Édith Piaf|David Guetta|Phoenix|Air|Justice|DJ Snake|Aya Nakamura|Angèle|Indila|GIMS)\b/i.test(s.artist)
+    );
+  } else if (pack === 'uk') {
+    filtered = SONGS.filter((s) => !s.packOnly && UK_ARTIST_RE.test(s.artist));
+  } else if (pack === 'soundtracks') {
+    filtered = SONGS.filter((s) => !s.packOnly && SOUNDTRACK_TITLE_RE.test(s.title));
+  } else if (pack === 'throwbacks') {
+    filtered = SONGS.filter((s) => !s.packOnly && (s.decade === '1990s' || s.decade === '2000s'));
+  } else if (pack === 'golden') {
+    filtered = SONGS.filter((s) => !s.packOnly && (s.decade === '1960s' || s.decade === '1970s' || s.decade === '1980s'));
+  } else if (pack === 'floorfillers') {
+    filtered = SONGS.filter((s) => !s.packOnly && (s.genre === 'Dance' || (s.genre === 'Pop' && s.year >= 1978)));
+  } else if (pack === 'rock') {
+    filtered = SONGS.filter((s) => !s.packOnly && (s.genre === 'Rock' || s.genre === 'Indie/Alt'));
+  } else if (pack === 'hiphop_rnb') {
+    filtered = SONGS.filter((s) => !s.packOnly && (s.genre === 'Hip-Hop' || s.genre === 'R&B/Soul'));
+  } else if (pack === 'modern') {
+    filtered = SONGS.filter((s) => !s.packOnly && s.year >= 2015);
+  } else {
+    filtered = SONGS.filter(
+      (s) =>
+        !s.packOnly &&
+        (!selectedDecades?.length || selectedDecades.includes(s.decade)) &&
+        (!selectedGenres?.length || selectedGenres.includes(s.genre))
+    );
+  }
+
+  const pool = filtered.length > 0 ? filtered : SONGS.filter((s) => !s.packOnly);
 
   const excludeSet = new Set(excludeIds);
   const history = loadRecentHistory();
